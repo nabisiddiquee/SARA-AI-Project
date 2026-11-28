@@ -236,7 +236,7 @@ for the current terms.
 
 | Symptom | Fix |
 | --- | --- |
-| Every page says "Sara is not configured" | Set `SARA_PIN` (6+ characters) in Render → Environment |
+| Every page says "Sara is not configured" | Open Render → Logs and find the `[sara]` startup lines. `SARA_PIN configured: false` means the variable is missing on **this** service (check the exact key name, and that an Environment Group is linked). `Minimum length valid: false` means it's shorter than 6 characters. Fix it under Environment, then use **Save, rebuild, and deploy** |
 | Logged out after every deploy | Make sure `SARA_SECRET_KEY` is set (the blueprint generates it) |
 | "Too many attempts" on login | Wait 15 minutes. Existing sessions keep working |
 | `429 Daily AI request limit reached` | Raise `SARA_AI_DAILY_LIMIT`, or wait for midnight UTC |

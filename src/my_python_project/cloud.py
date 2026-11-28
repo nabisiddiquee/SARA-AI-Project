@@ -63,6 +63,32 @@ def is_blocked_path(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in CLOUD_BLOCKED_PREFIXES)
 
 
+def pin_diagnostics(pin: str, *, cloud_mode: bool) -> list[str]:
+    """Safe startup report about the PIN configuration.
+
+    Contains only three booleans: never the PIN itself, its length or any part
+    of it, and no other environment values. Printed once at startup so the
+    host's logs (e.g. Render → Logs) show why the server is locked.
+    """
+    configured = bool(pin)
+    length_ok = len(pin) >= CLOUD_MIN_PIN_LENGTH
+
+    def b(v: bool) -> str:
+        return "true" if v else "false"
+
+    lines = [
+        f"SARA_PIN configured: {b(configured)}",
+        f"Minimum length valid: {b(length_ok)}",
+        f"Cloud mode enabled: {b(cloud_mode)}",
+    ]
+    if cloud_mode and not length_ok:
+        lines.append(
+            f"Cloud mode is locked: add SARA_PIN ({CLOUD_MIN_PIN_LENGTH}+ characters) to this "
+            "service's environment variables and redeploy. Only /health is served until then."
+        )
+    return lines
+
+
 def desktop_only_message(feature: str, *, hi: bool = False) -> str:
     """Friendly reply for a command that only works on the owner's own computer."""
     if hi:

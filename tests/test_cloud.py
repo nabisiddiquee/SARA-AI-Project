@@ -446,3 +446,67 @@ def test_profile_lookup_never_fetches_internal_hosts(monkeypatch):
     monkeypatch.setattr(profile_lookup._OPENER, "open", boom)
     assert profile_lookup._get("http://169.254.169.254/latest/meta-data/") == (0, "")
     assert profile_lookup._get("http://localhost:10000/notes") == (0, "")
+
+
+# --- PIN startup diagnostics & environment loading ---------------------------------
+
+
+@pytest.mark.parametrize("pin,configured,valid", [
+    ("", "false", "false"),            # variable missing / blank on the host
+    ("12345", "true", "false"),        # too short
+    ("k7m2qx", "true", "true"),        # exactly the minimum
+])
+def test_pin_diagnostics_booleans(pin, configured, valid):
+    lines = cloud.pin_diagnostics(pin, cloud_mode=True)
+    assert lines[:3] == [f"SARA_PIN configured: {configured}",
+                         f"Minimum length valid: {valid}",
+                         "Cloud mode enabled: true"]
+    assert ("Cloud mode is locked" in " ".join(lines)) == (valid == "false")
+
+
+def test_startup_diagnostics_never_print_the_pin(monkeypatch, capsys):
+    private_pin = "zq9Wk7mX2v"
+    _client(monkeypatch, pin=private_pin)
+    out = capsys.readouterr().out
+    assert "[sara] SARA_PIN configured: true" in out
+    assert "[sara] Minimum length valid: true" in out
+    assert "[sara] Cloud mode enabled: true" in out
+    assert private_pin not in out and "test-" not in out
+    assert str(len(private_pin)) not in out          # not even the length
+
+
+def test_startup_diagnostics_report_missing_pin(monkeypatch, capsys):
+    monkeypatch.delenv("SARA_PIN", raising=False)
+    monkeypatch.setenv("SARA_MODE", "cloud")
+    monkeypatch.setattr("my_python_project.ai._load_dotenv", lambda: None)
+    c = TestClient(server.create_app(), base_url="https://testserver")
+    out = capsys.readouterr().out
+    assert "[sara] SARA_PIN configured: false" in out and "Cloud mode is locked" in out
+    assert c.get("/login").status_code == 503
+
+
+@pytest.mark.parametrize("raw", ["   ", "\t\n"])
+def test_whitespace_only_pin_counts_as_missing(monkeypatch, raw):
+    assert _client(monkeypatch, pin=raw).get("/login").status_code == 503
+
+
+def test_pin_with_surrounding_whitespace_is_trimmed(monkeypatch):
+    c = _client(monkeypatch, pin="  k7m2qx\n")
+    assert c.get("/login").status_code == 200
+    assert _login(c, "k7m2qx").headers["location"] == "/sara"
+
+
+def test_dotenv_file_never_overrides_host_environment(monkeypatch, tmp_path):
+    """A stray .env must not replace the value the host (Render) injects."""
+    import os
+
+    (tmp_path / ".env").write_text("SARA_PIN=123\nSARA_EXTRA_PROBE=from-file\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SARA_PIN", "k7m2qx")
+    monkeypatch.delenv("SARA_EXTRA_PROBE", raising=False)
+    monkeypatch.setenv("SARA_MODE", "cloud")
+    c = TestClient(server.create_app(), base_url="https://testserver")
+    assert os.environ["SARA_PIN"] == "k7m2qx"                 # host value kept
+    assert os.environ.get("SARA_EXTRA_PROBE") == "from-file"  # file only fills gaps
+    monkeypatch.delenv("SARA_EXTRA_PROBE", raising=False)
+    assert c.get("/login").status_code == 200

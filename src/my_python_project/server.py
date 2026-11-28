@@ -183,6 +183,9 @@ def create_app() -> FastAPI:
     # server fails closed and serves nothing but /health.
     pin = os.environ.get("SARA_PIN", "").strip()
     misconfigured = is_cloud and len(pin) < cloud.CLOUD_MIN_PIN_LENGTH
+    # Safe startup diagnostics (booleans only, never the PIN) for the host logs.
+    for line in cloud.pin_diagnostics(pin, cloud_mode=is_cloud):
+        print(f"[sara] {line}", flush=True)
     auth_token = security.session_token(pin, security.server_secret()) if pin else ""
     _cookie = "sara_auth"
     # Reachable without logging in.
