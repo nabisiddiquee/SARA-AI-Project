@@ -101,6 +101,11 @@ git-ignored `.env` (see `.env.example`).
 | `SARA_AI_DAILY_LIMIT` | `300` cloud / `0` local | AI commands per UTC day across all users. Caps API spend |
 | `PORT` | `10000` (Docker), `1309` (CLI) | Port to listen on. Render sets it |
 | `SARA_CITY` | none | Default city for weather |
+| `SARA_ROUTING_PROVIDER` | `osrm` | Maps routing: `osrm` (free public OSRM by FOSSGIS), `ors` (OpenRouteService), or `none` (Google Maps links only) |
+| `SARA_OSRM_URL` | FOSSGIS servers | Your own OSRM server, if you run one |
+| `ORS_API_KEY` | none | OpenRouteService key (free tier) when `SARA_ROUTING_PROVIDER=ors`. Stays on the server |
+| `SARA_GEOCODER_COUNTRIES` | none | Bias place search to countries, e.g. `in` |
+| `SARA_MAP_TILE_URL` / `SARA_MAP_TILE_ATTRIBUTION` | OpenStreetMap | Another compliant HTTPS tile provider. Both must be set |
 
 ## 4. Security model
 
@@ -188,6 +193,38 @@ speakers.
   over plain `http://` it doesn't, which is a browser rule.
 - The first time, the browser asks for microphone permission. If it was
   denied, re-allow it from the padlock icon in the address bar.
+
+### Maps and navigation
+
+Open the 🗺️ button in the header, or say a command such as "Mujhe Noida se
+Patna jana hai", "Nearby hospital dikhao", "Main abhi kahan hoon", "Start
+navigation" or "Close map". Hindi, English and Hinglish all work.
+
+- **Map:** Leaflet 1.9.4, vendored in `src/my_python_project/static/leaflet` and
+  checked against cdnjs's SRI hash. The dashboard loads no third-party
+  script. Tiles come from OpenStreetMap with attribution.
+- **Routes:** places are looked up with OpenStreetMap Nominatim (at most one
+  request per second, cached). Driving, walking and cycling routes come from
+  the configured provider, by default the free FOSSGIS OSRM servers. Distance
+  and time are the provider's estimates with no live traffic; the panel says so.
+- **Fallback:** when there's no route data (public transport, a provider outage,
+  `SARA_ROUTING_PROVIDER=none`, or an unknown place), the panel shows no
+  distance or time and offers Google Maps instead. It never makes numbers up.
+- **Google Maps:** links use the official Maps URLs API (no key). **Start
+  Navigation** adds `dir_action=navigate`. Phones open the link in the same tab
+  so iOS/Android can hand it to the Google Maps app; desktops open a new tab.
+  Nothing ever opens on the server.
+- **Location:** only when you press 📍, leave "From" blank, or ask "where am
+  I". The browser asks for permission first. The position stays in the page's
+  memory, is sent only inside the route request body, and is never stored.
+  Access logs drop query strings, so places and coordinates don't appear in
+  Render's logs.
+- **Deep link:** `/sara#maps?from=Noida&to=Patna&mode=driving` opens the map
+  with that route.
+- **Usage policies:** OpenStreetMap tiles, Nominatim and the FOSSGIS OSRM servers
+  are free for light personal use with attribution, and forbid bulk or heavy
+  use. If Sara gets heavy traffic, switch to `ors` with your own free key, or
+  run your own OSRM server. Paid providers are never enabled automatically.
 
 ## 7. Test the cloud build locally
 

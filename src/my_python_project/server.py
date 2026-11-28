@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import cloud, security
+from . import navigation as _nav
 from .actions import dispatch_command
 from .events import emit, list_events
 from .tts import set_muted
@@ -152,6 +153,61 @@ def _with_cloud_banner(html: str) -> str:
     return html if i < 0 else html[:i] + _CLOUD_BANNER + html[i:]
 
 
+def _clean_text(value, limit: int = 120) -> str:
+    """User-entered place text: printable, single-spaced, bounded."""
+    if not isinstance(value, str):
+        return ""
+    value = "".join(c for c in value if c.isprintable())
+    return " ".join(value.split())[:limit]
+
+
+def _coords(lat, lon) -> tuple[float, float] | None:
+    """A valid (lat, lon) pair from JSON, or None."""
+    try:
+        la, lo = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+    if la != la or lo != lo or not (-90 <= la <= 90 and -180 <= lo <= 180):   # NaN / range
+        return None
+    return la, lo
+
+
+_DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+_DEFAULT_TILE_ATTR = ('&copy; <a href="https://www.openstreetmap.org/copyright" '
+                      'target="_blank" rel="noopener">OpenStreetMap</a> contributors')
+
+
+def _map_tiles() -> dict:
+    """Tile layer for Leaflet. Default: OpenStreetMap's standard tiles (free,
+    attribution required, light use). Override with SARA_MAP_TILE_URL /
+    SARA_MAP_TILE_ATTRIBUTION for another compliant provider."""
+    url = os.environ.get("SARA_MAP_TILE_URL", "").strip()
+    attr = os.environ.get("SARA_MAP_TILE_ATTRIBUTION", "").strip()
+    ok = url.startswith("https://") and all(k in url for k in ("{z}", "{x}", "{y}"))
+    if not ok or not attr:
+        url, attr = _DEFAULT_TILES, _DEFAULT_TILE_ATTR
+    return {"tile_url": url, "tile_attribution": attr, "max_zoom": 19}
+
+
+class _StripQueryFilter:
+    """Remove query strings from uvicorn access-log lines: they can carry
+    typed commands, place names or GPS coordinates."""
+
+    def filter(self, record) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+def _install_access_log_privacy() -> None:
+    import logging
+
+    log = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _StripQueryFilter) for f in log.filters):
+        log.addFilter(_StripQueryFilter())
+
+
 def _normalize_text(text: str) -> str:
     return " ".join(text.lower().strip().split())
 
@@ -218,7 +274,8 @@ def create_app() -> FastAPI:
     login_guard = security.LoginGuard()
     # Endpoints that call an AI model or a third-party service.
     _heavy_paths = {"/run", "/tts", "/remote/say", "/ac/ask", "/profile/lookup",
-                    "/news/article", "/yt/search", "/geo/reverse", "/radio/stations"}
+                    "/news/article", "/yt/search", "/geo/reverse", "/radio/stations",
+                    "/maps/route"}
     _ai_paths = {"/run", "/remote/say", "/ac/ask"}
     _max_body = 1_000_000 if is_cloud else 0       # bytes; 0 = no limit
 
@@ -237,6 +294,7 @@ def create_app() -> FastAPI:
 
     from . import backend_log
     backend_log.install()
+    _install_access_log_privacy()
 
     # Small cache of rendered TTS audio so repeated phrases (e.g. the greeting)
     # replay instantly instead of hitting the neural service again.
@@ -416,6 +474,70 @@ def create_app() -> FastAPI:
         from .geo import reverse
 
         return reverse(lat, lon)
+
+    # --- Smart Maps & Navigation ---------------------------------------------
+    # Leaflet is vendored (src/my_python_project/static/leaflet) so the
+    # dashboard loads no third-party script. Only these two files are served.
+    _static_dir = Path(__file__).resolve().parent / "static" / "leaflet"
+    _static_files = {"leaflet.js": "text/javascript", "leaflet.css": "text/css"}
+
+    @app.get("/static/leaflet/{name}")
+    def leaflet_asset(name: str):
+        if name not in _static_files:
+            return Response(status_code=404)
+        return Response((_static_dir / name).read_bytes(), media_type=_static_files[name],
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+    @app.get("/maps/config")
+    def maps_config():
+        from . import routing
+
+        tiles = _map_tiles()
+        provider = routing.get_provider()
+        nearby = [{"category": k, "label": _nav.category_label(k, hi=False),
+                   "label_hi": _nav.category_label(k, hi=True), "google_url": _nav.nearby_url(k)}
+                  for k in _nav.CATEGORIES]
+        return {"ok": True, **tiles, "provider": provider.name,
+                "routed_modes": list(provider.modes),
+                "modes": list(_nav.MODES), "center": [22.5, 79.0], "zoom": 5,
+                "nearby": [n for n in nearby if _nav.is_valid_maps_url(n["google_url"])]}
+
+    @app.post("/maps/route")
+    async def maps_route(request: Request):
+        """Plan a route. POST + JSON so places and coordinates never appear in
+        URLs or access logs. The browser position is used for this request only."""
+        from starlette.concurrency import run_in_threadpool
+
+        from . import routing
+
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+        dest = _clean_text(body.get("destination"))
+        origin = _clean_text(body.get("origin"))
+        mode = _nav.normalize_mode(str(body.get("mode") or ""))
+        point = _coords(body.get("origin_lat"), body.get("origin_lon"))
+        result = await run_in_threadpool(routing.plan_route, dest, origin, mode, point)
+        for key in ("google_url", "navigate_url"):
+            if not _nav.is_valid_maps_url(result.get(key) or ""):
+                result[key] = None
+        return result
+
+    @app.get("/maps/nearby")
+    def maps_nearby(category: str):
+        """Google Maps search for a nearby category. "near me" lets Google use
+        the user's own device location; the server never needs it."""
+        cat = category.strip().lower()
+        if cat not in _nav.CATEGORIES:
+            return JSONResponse({"ok": False, "error": "unknown category"}, status_code=400)
+        url = _nav.nearby_url(cat)
+        return {"ok": _nav.is_valid_maps_url(url), "category": cat,
+                "label": _nav.category_label(cat, hi=False),
+                "label_hi": _nav.category_label(cat, hi=True),
+                "google_url": url if _nav.is_valid_maps_url(url) else None}
 
     # Info card beside the camera circle, built from what the user types
     # (link / name / question) — never from the face itself.
@@ -3194,6 +3316,58 @@ def create_app() -> FastAPI:
       .qr-mini button svg { width: 14px; height: 14px; fill: currentColor; }
       .qr-mini button:hover { background: #d4af37; color: #1c1405; }
       .qr-mini-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: var(--p, 0%); background: #d4af37; transition: width .4s linear; }
+      /* --- Smart Maps & Navigation window ------------------------------------ */
+      .maps-win { width: min(860px, calc(100vw - 32px)); height: min(700px, calc(100vh - 90px)); top: 70px; right: 24px; overflow: hidden; }
+      .maps-win .tw-head { flex: 0 0 auto; }
+      .mp-status { font-size: 11px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+      .mp-status.ok { color: #6ee7b7; } .mp-status.warn { color: #fcd34d; } .mp-status.err { color: #fca5a5; }
+      .mp-icon { background: none; border: 1px solid rgba(148, 163, 184, 0.25); color: #cbd5e1; border-radius: 8px; min-width: 34px; height: 30px; cursor: pointer; font-size: 14px; }
+      .mp-icon:hover { color: #fff; border-color: #22d3ee; }
+      .mp-form { flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px 6px; }
+      .mp-field { display: flex; align-items: center; gap: 6px; min-width: 0; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 10px; padding: 0 6px 0 10px; }
+      .mp-field:focus-within { border-color: #22d3ee; }
+      .mp-field b { font-size: 10px; letter-spacing: 1px; color: #64748b; }
+      .mp-field input { flex: 1; min-width: 0; height: 38px; background: transparent; border: 0; outline: none; color: #e2e8f0; font: inherit; font-size: 14px; }
+      .mp-field .mp-icon { border: 0; min-width: 30px; }
+      .mp-go { height: 40px; padding: 0 18px; border-radius: 10px; border: 0; cursor: pointer; font-weight: 700; letter-spacing: 1px; background: linear-gradient(135deg, #22d3ee, #10b981); color: #04121a; }
+      .mp-go[disabled] { opacity: 0.6; cursor: progress; }
+      .mp-row { flex: 0 0 auto; display: flex; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+      .mp-row::-webkit-scrollbar { display: none; }
+      .mp-chip { flex: 0 0 auto; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(15, 23, 42, 0.7); color: #cbd5e1; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+      .mp-chip:hover { border-color: #22d3ee; color: #fff; }
+      .mp-chip.on { background: rgba(34, 211, 238, 0.18); border-color: #22d3ee; color: #a5f3fc; font-weight: 700; }
+      .mp-sep { flex: 0 0 1px; background: rgba(148, 163, 184, 0.2); margin: 4px 2px; }
+      .mp-body { flex: 1 1 auto; position: relative; min-height: 160px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
+      #mpMap { position: absolute; inset: 0; background: #0b1220; }
+      .mp-info { flex: 0 0 auto; max-height: 38%; overflow-y: auto; padding: 10px 12px 12px; border-top: 1px solid rgba(148, 163, 184, 0.14); background: rgba(8, 13, 26, 0.96); }
+      .mp-trip { font-size: 13.5px; color: #e2e8f0; font-weight: 600; overflow-wrap: anywhere; }
+      .mp-trip small { display: block; margin-top: 2px; font-weight: 400; font-size: 11.5px; color: #94a3b8; }
+      .mp-routes { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+      .mp-route { display: flex; justify-content: space-between; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(15, 23, 42, 0.6); color: #cbd5e1; font: inherit; font-size: 13px; cursor: pointer; }
+      .mp-route.on { border-color: #22d3ee; background: rgba(34, 211, 238, 0.1); color: #fff; }
+      .mp-route b { font-size: 14px; color: #a5f3fc; white-space: nowrap; }
+      .mp-note { font-size: 11px; color: #94a3b8; line-height: 1.45; margin: 6px 0 0; }
+      .mp-note.warn { color: #fcd34d; } .mp-note.err { color: #fca5a5; }
+      .mp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      .mp-actions button { flex: 1 1 140px; min-height: 42px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.8); color: #e2e8f0; }
+      .mp-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .mp-actions .mp-primary { border: 0; background: linear-gradient(135deg, #10b981, #22d3ee); color: #04121a; }
+      .mp-actions .attn { animation: mpPulse 1.2s ease-in-out 4; }
+      @keyframes mpPulse { 50% { box-shadow: 0 0 0 6px rgba(34, 211, 238, 0.35); } }
+      .mp-pin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+      .mp-pin.src { background: #10b981; } .mp-pin.dst { background: #ef4444; } .mp-pin.here { background: #3b82f6; }
+      .maps-win .leaflet-container { font: inherit; }
+      .maps-win .leaflet-control-attribution { font-size: 10px; }
+      .maps-win.mp-full, .maps-win:fullscreen { inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; border-radius: 0; }
+      @media (max-width: 700px) {
+        .maps-win { inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; border-radius: 0; animation: none; }
+        .maps-win .tw-head { padding-top: max(10px, env(safe-area-inset-top)); }
+        .mp-form { grid-template-columns: minmax(0, 1fr) auto; }
+        .mp-form .mp-field:nth-child(2) { grid-column: 1 / 2; }
+        .mp-form .mp-go { grid-row: 1 / 3; grid-column: 2; height: auto; padding: 0 14px; }
+        .mp-info { max-height: 42%; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+        .mp-actions button { flex: 1 1 30%; min-height: 46px; }
+      }
       .calc-win { width: 300px; top: 100px; right: 40px; }
       .calc-screen { padding: 14px 16px 10px; text-align: right; border-bottom: 1px solid rgba(148, 163, 184, 0.12); }
       .calc-expr { min-height: 18px; font-size: 12px; color: #64748b; word-break: break-all; }
@@ -3890,6 +4064,45 @@ def create_app() -> FastAPI:
       <span class="qr-mini-bar" id="quranMiniBar"></span>
     </div>
 
+    <!-- Smart Maps & Navigation window. -->
+    <section class="tool-win maps-win" id="mapsWin" hidden aria-label="Maps and navigation" tabindex="-1">
+      <header class="tw-head">
+        <span class="tw-title">🗺️ Maps</span>
+        <span class="mp-status" id="mpStatus" role="status" aria-live="polite"></span>
+        <button type="button" class="mp-icon" id="mpFull" title="Fullscreen" aria-label="Toggle fullscreen map">⛶</button>
+        <button type="button" class="tw-x" data-close title="Close (Esc)" aria-label="Close map">×</button>
+      </header>
+      <form class="mp-form" id="mpForm" autocomplete="off">
+        <label class="mp-field"><b>FROM</b>
+          <input id="mpFrom" type="text" maxlength="120" placeholder="My location (blank)" aria-label="Start location (leave blank for your current location)" enterkeyhint="next">
+          <button type="button" class="mp-icon" id="mpLocate" title="Use my current location" aria-label="Use my current location">📍</button>
+        </label>
+        <label class="mp-field"><b>TO</b>
+          <input id="mpTo" type="text" maxlength="120" placeholder="Destination, e.g. Patna" aria-label="Destination" enterkeyhint="go">
+        </label>
+        <button type="submit" class="mp-go" id="mpGo">GO</button>
+      </form>
+      <div class="mp-row" role="group" aria-label="Travel mode" id="mpModes">
+        <button type="button" class="mp-chip on" data-mode="driving">🚗 Drive</button>
+        <button type="button" class="mp-chip" data-mode="walking">🚶 Walk</button>
+        <button type="button" class="mp-chip" data-mode="bicycling">🚲 Cycle</button>
+        <button type="button" class="mp-chip" data-mode="transit">🚆 Transit</button>
+        <span class="mp-sep" aria-hidden="true"></span>
+        <span id="mpNearby" class="mp-row" style="padding: 0; overflow: visible;" role="group" aria-label="Nearby places"></span>
+      </div>
+      <div class="mp-body"><div id="mpMap" role="application" aria-label="Interactive map"></div></div>
+      <div class="mp-info" id="mpInfo">
+        <div class="mp-trip" id="mpTrip">Where to? <small>Type or say a destination: "Mujhe Noida se Patna jana hai"</small></div>
+        <div class="mp-routes" id="mpRoutes"></div>
+        <p class="mp-note" id="mpNote" hidden></p>
+        <div class="mp-actions">
+          <button type="button" id="mpGoogle" disabled>↗ Open Google Maps</button>
+          <button type="button" class="mp-primary" id="mpNav" disabled>▶ Start Navigation</button>
+          <button type="button" id="mpClose">✕ Close Map</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Calculator window. -->
     <section class="tool-win calc-win" id="calcWin" hidden aria-label="Calculator">
       <header class="tw-head">
@@ -3998,6 +4211,7 @@ def create_app() -> FastAPI:
           <button id="phoneBtn" class="btn" type="button" style="padding: 6px 10px; background: transparent; border: none; cursor: pointer; color: #34d399;" title="Phone se input do" aria-label="Phone input"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></button>
           <button id="noteBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Notebook" aria-label="Notebook">📒</button>
           <button id="calcBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Calculator" aria-label="Calculator">🧮</button>
+          <button id="mapsBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Maps · Navigation" aria-label="Maps and navigation">🗺️</button>
           <button id="themeToggle" class="btn" style="padding: 6px 12px; font-size: 16px; background: transparent; border: none; cursor: pointer;" title="Toggle Theme">
             🌓
           </button>
@@ -7237,6 +7451,11 @@ def create_app() -> FastAPI:
           else if (d.type === "news") { stage.news(d); return data.message; }  // read the headlines
           return taskDoneLine(true, DEVANAGARI.test(data.message)) + " " + data.message;
         }
+        if (data.kind && data.kind.indexOf("map_") === 0 && window.mapsBox) {
+          window.mapsBox.handle(data);
+          if (data.kind === "map_close" && typeof stage !== "undefined" && stage.close) stage.close();
+          return honorific(DEVANAGARI.test(data.message)) + ", " + data.message;
+        }
         if (data.kind === "skills_open") {
           if (window.skillsBox) window.skillsBox.open();
           return honorific(DEVANAGARI.test(data.message)) + ", " + data.message;
@@ -8693,6 +8912,366 @@ def create_app() -> FastAPI:
         return { open, close, win };
       }
       toolWin.z = 1060;
+
+      // --- Smart Maps & Navigation ------------------------------------------------
+      // Leaflet map (vendored, loaded on first open) + routes from the server's
+      // routing provider + Google Maps links for navigation. The browser's
+      // position is asked for only when needed, kept in memory only, and sent
+      // to the server solely as part of a route request.
+      const mapsBox = (() => {
+        const win = document.getElementById("mapsWin");
+        if (!win) return null;
+        const $ = (id) => document.getElementById(id);
+        const fromEl = $("mpFrom"), toEl = $("mpTo"), statusEl = $("mpStatus"), tripEl = $("mpTrip");
+        const routesEl = $("mpRoutes"), noteEl = $("mpNote"), goBtn = $("mpGo");
+        const gBtn = $("mpGoogle"), navBtn = $("mpNav");
+        const MODE_TXT = { driving: "🚗 Driving", walking: "🚶 Walking", bicycling: "🚲 Cycling", transit: "🚆 Public transport" };
+        const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        let mode = "driving", map = null, layers = null, cfg = null, leafletP = null;
+        let here = null;      // consented position [lat, lon]; memory only, cleared on close
+        let last = null;      // last route result from /maps/route
+        let selected = 0;
+
+        // The cloud-mode notice is fixed above everything; keep it from covering
+        // the map's buttons while the map is open.
+        function cloudNote(show) { const n = document.getElementById("saraCloudNote"); if (n) n.style.display = show ? "" : "none"; }
+        const tw = toolWin("mapsWin", "mapsBtn", () => { cloudNote(false); ensureMap(); });
+        const origOpen = tw.open, origClose = tw.close;
+        tw.open = () => { cloudNote(false); origOpen(); };
+        tw.close = () => { exitFull(); origClose(); here = null; cloudNote(true); };
+        new MutationObserver(() => cloudNote(win.hidden)).observe(win, { attributes: true, attributeFilter: ["hidden"] });
+        win.querySelector("[data-close]").addEventListener("click", () => { here = null; exitFull(); });
+        win.addEventListener("keydown", (e) => { if (e.key === "Escape") { here = null; exitFull(); } });
+
+        function setStatus(text, cls) { statusEl.textContent = text || ""; statusEl.className = "mp-status" + (cls ? " " + cls : ""); }
+        function note(text, cls) { noteEl.hidden = !text; noteEl.textContent = text || ""; noteEl.className = "mp-note" + (cls ? " " + cls : ""); }
+        function setMode(m) {
+          mode = MODE_TXT[m] ? m : "driving";
+          document.querySelectorAll("#mpModes [data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+        }
+        function setLinks(google, nav) {
+          gBtn.dataset.url = google || ""; navBtn.dataset.url = nav || "";
+          gBtn.disabled = !google; navBtn.disabled = !nav;
+        }
+
+        function loadLeaflet() {
+          if (window.L) return Promise.resolve();
+          if (leafletP) return leafletP;
+          leafletP = new Promise((resolve, reject) => {
+            const css = document.createElement("link");
+            css.rel = "stylesheet"; css.href = "/static/leaflet/leaflet.css";
+            document.head.append(css);
+            const s = document.createElement("script");
+            s.src = "/static/leaflet/leaflet.js";
+            s.onload = () => resolve();
+            s.onerror = () => { leafletP = null; reject(new Error("leaflet")); };
+            document.head.append(s);
+          });
+          return leafletP;
+        }
+
+        async function ensureMap() {
+          try { await loadLeaflet(); } catch (e) { setStatus("Map load nahi hua · Map failed to load", "err"); return null; }
+          if (!cfg) {
+            try { cfg = await (await fetch("/maps/config")).json(); } catch (e) { cfg = null; }
+            if (!cfg || !cfg.tile_url) {
+              cfg = { tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", max_zoom: 19, center: [22.5, 79], zoom: 5, nearby: [],
+                      tile_attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' };
+            }
+            renderNearby();
+          }
+          if (!map) {
+            map = L.map("mpMap", { zoomControl: true, worldCopyJump: true }).setView(cfg.center, cfg.zoom);
+            L.tileLayer(cfg.tile_url, { maxZoom: cfg.max_zoom || 19, attribution: cfg.tile_attribution }).addTo(map);
+            map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+            layers = L.layerGroup().addTo(map);
+          }
+          setTimeout(() => map && map.invalidateSize(), 80);
+          return map;
+        }
+
+        function renderNearby() {
+          const box = $("mpNearby");
+          box.textContent = "";
+          const ICON = { hospital: "🏥", restaurant: "🍽️", petrol_pump: "⛽", atm: "🏧", bank: "🏦", hotel: "🏨",
+                         railway_station: "🚉", airport: "✈️", pharmacy: "💊", parking: "🅿️", ev_charging: "🔌" };
+          (cfg.nearby || []).forEach(n => {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "mp-chip";
+            b.textContent = (ICON[n.category] || "📍") + " " + n.label;
+            b.title = "Nearby " + n.label + " (Google Maps)";
+            b.addEventListener("click", () => {
+              tripEl.textContent = "Nearby " + n.label;
+              note("Results open in Google Maps using your device's location.", "");
+              setLinks(n.google_url, null);
+              openExternal(n.google_url);
+            });
+            box.append(b);
+          });
+        }
+
+        function pin(cls, latlng, label) {
+          const icon = L.divIcon({ className: "", html: '<div class="mp-pin ' + cls + '"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+          return L.marker(latlng, { icon, title: label, keyboard: false }).bindTooltip(label);
+        }
+
+        function fmtDist(m) {
+          const km = m / 1000;
+          if (km < 1) return Math.round(m) + " m";
+          return (km < 100 ? km.toFixed(1) : Math.round(km).toLocaleString("en-IN")) + " km";
+        }
+        function fmtTime(s) {
+          const min = Math.round(s / 60);
+          if (min < 60) return min + " min";
+          const h = Math.floor(min / 60), r = min % 60;
+          return h + " h" + (r ? " " + r + " min" : "");
+        }
+
+        // Client-side copy of the server's URL builder, used only if the
+        // server can't be reached (same official Maps URLs API format).
+        function gmapsDir(origin, dest, m, navigate) {
+          const p = new URLSearchParams({ api: "1" });
+          if (origin) p.set("origin", origin);
+          if (dest) p.set("destination", dest);
+          p.set("travelmode", MODE_TXT[m] ? m : "driving");
+          if (navigate && dest) p.set("dir_action", "navigate");
+          return "https://www.google.com/maps/dir/?" + p.toString();
+        }
+
+        function safeMapsUrl(url) {
+          return typeof url === "string" && url.indexOf("https://www.google.com/maps") === 0 && url.length < 2048;
+        }
+
+        // Phones: navigate so iOS/Android hand the link to the Google Maps app
+        // when installed. Desktop: new tab. Returns false if a popup was blocked.
+        function openExternal(url) {
+          if (!safeMapsUrl(url)) return false;
+          if (IS_MOBILE) { window.location.assign(url); return true; }
+          const w = window.open(url, "_blank");
+          if (w) { try { w.opener = null; } catch (e) {} return true; }
+          return false;
+        }
+
+        function locate() {
+          return new Promise((resolve) => {
+            if (!window.isSecureContext) { setStatus("Location ke liye HTTPS chahiye · start location likhiye", "warn"); return resolve(null); }
+            if (!navigator.geolocation) { setStatus("Browser location support nahi karta", "warn"); return resolve(null); }
+            setStatus("Location permission… · Allow location access");
+            navigator.geolocation.getCurrentPosition((pos) => {
+              here = [pos.coords.latitude, pos.coords.longitude];
+              setStatus("📍 Location mil gayi · Location found", "ok");
+              resolve(here);
+            }, (err) => {
+              setStatus(err && err.code === 1
+                ? "Location permission denied · start location type karein"
+                : "Location nahi mili · type a start location", "warn");
+              resolve(null);
+            }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+          });
+        }
+
+        function draw(r) {
+          if (!map) return;
+          map.invalidateSize();          // the window may have just opened or resized
+          layers.clearLayers();
+          const pts = [];
+          const routes = (r && r.routes) || [];
+          routes.forEach((rt, i) => {
+            if (i === selected || !rt.geometry || !rt.geometry.length) return;
+            const alt = L.polyline(rt.geometry, { color: "#94a3b8", weight: 5, opacity: 0.7, dashArray: "8 8" }).addTo(layers);
+            alt.on("click", () => { selected = i; summarize(last); draw(last); });
+          });
+          const main = routes[selected];
+          if (main && main.geometry && main.geometry.length) {
+            L.polyline(main.geometry, { color: "#0891b2", weight: 9, opacity: 0.35 }).addTo(layers);
+            L.polyline(main.geometry, { color: "#22d3ee", weight: 5, opacity: 0.95 }).addTo(layers);
+            main.geometry.forEach(p => pts.push(p));
+          }
+          if (r && r.source) { pin("src", [r.source.lat, r.source.lon], r.source.label).addTo(layers); pts.push([r.source.lat, r.source.lon]); }
+          if (r && r.target) { pin("dst", [r.target.lat, r.target.lon], r.target.label).addTo(layers); pts.push([r.target.lat, r.target.lon]); }
+          if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+          else if (pts.length === 1) map.setView(pts[0], 12);
+        }
+
+        const STATUS_NOTE = {
+          no_route: ["Is mode mein koi route nahi mila. Google Maps try karein. · No route found for this mode.", "warn"],
+          provider_unavailable: ["Routing service abhi uplabdh nahi hai, isliye distance/time nahi dikha sakte. Google Maps se directions dekhein. · Routing service unavailable; use Google Maps.", "warn"],
+          transit_external: ["Bus/train/metro ke routes aur timing Google Maps par milenge. · Public transport directions open in Google Maps.", ""],
+          origin_unknown: ["Aapki location nahi mili, isliye map par route nahi bana. Start location likhiye, ya Google Maps aapki device location use karega.", "warn"],
+          destination_not_found: ["Yeh destination map par nahi mila. Spelling check karein ya Google Maps mein dhoondhein. · Destination not found.", "err"],
+          origin_not_found: ["Start location map par nahi mili. Spelling check karein. · Start location not found.", "err"],
+        };
+
+        function summarize(r) {
+          routesEl.textContent = "";
+          const src = (r && r.source && r.source.label) || (fromEl.value.trim() || (here ? "My location" : "Current location"));
+          const dst = (r && r.target && r.target.label) || toEl.value.trim();
+          tripEl.textContent = src + " → " + dst;
+          const small = document.createElement("small");
+          small.textContent = MODE_TXT[(r && r.mode) || mode] || "";
+          tripEl.append(small);
+          const routes = (r && r.routes) || [];
+          routes.forEach((rt, i) => {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "mp-route" + (i === selected ? " on" : "");
+            const name = document.createElement("span");
+            name.textContent = routes.length > 1 ? "Route " + (i + 1) : "Route";
+            const val = document.createElement("b");
+            val.textContent = fmtDist(rt.distance_m) + " · " + fmtTime(rt.duration_s);
+            b.append(name, val);
+            b.addEventListener("click", () => { selected = i; summarize(last); draw(last); });
+            routesEl.append(b);
+          });
+          if (r && r.status === "ok") {
+            note("Estimated distance and time from OpenStreetMap routing data (" + (r.provider || "routing") + "). No live traffic. " + (r.attribution || ""), "");
+          } else if (r && STATUS_NOTE[r.status]) {
+            note(STATUS_NOTE[r.status][0], STATUS_NOTE[r.status][1]);
+          } else if (!r) {
+            note("Server se route nahi mila. Google Maps use karein. · Could not reach the server.", "err");
+          } else note("", "");
+        }
+
+        async function route(opts) {
+          opts = opts || {};
+          if (opts.source !== undefined) fromEl.value = opts.source || "";
+          if (opts.destination !== undefined) toEl.value = opts.destination || "";
+          if (opts.mode) setMode(opts.mode);
+          tw.open();
+          await ensureMap();
+          const dest = toEl.value.trim(), origin = fromEl.value.trim();
+          if (!dest) { setStatus("Destination likhiye · Enter a destination", "warn"); toEl.focus(); return null; }
+          let point = null;
+          if (!origin) point = here || await locate();
+          setStatus("Route dhoondh rahi hoon… · Finding route");
+          goBtn.disabled = true; selected = 0;
+          let r = null;
+          try {
+            const res = await fetch("/maps/route", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ origin, destination: dest, mode,
+                                     origin_lat: point ? point[0] : null, origin_lon: point ? point[1] : null }),
+            });
+            const j = await res.json();
+            r = j && j.status ? j : null;
+            if (res.status === 429) { setStatus("Bahut zyada requests · Too many requests, wait a moment", "warn"); }
+          } catch (e) { r = null; }
+          goBtn.disabled = false;
+          last = r;
+          const fbOrigin = origin || (point ? point[0].toFixed(5) + "," + point[1].toFixed(5) : "");
+          setLinks((r && r.google_url) || gmapsDir(fbOrigin, dest, mode, false),
+                   (r && r.navigate_url) || gmapsDir(fbOrigin, dest, mode, true));
+          summarize(r); draw(r);   // panel first: it changes the map's height
+          if (r && r.status === "ok") setStatus("✓ " + r.routes.length + " route" + (r.routes.length > 1 ? "s" : ""), "ok");
+          else if (r && r.ok) setStatus("Google Maps available", "");
+          else setStatus("Route nahi mila · No route", "warn");
+          return r;
+        }
+
+        async function where() {
+          tw.open();
+          await ensureMap();
+          const p = here || await locate();
+          if (!p || !map) return;
+          layers.clearLayers();
+          pin("here", p, "You are here").addTo(layers);
+          map.setView(p, 15);
+          tripEl.textContent = "📍 You are here";
+          routesEl.textContent = "";
+          note("Your location is shown only in this browser and is not saved.", "");
+          setLinks("https://www.google.com/maps/search/?" + new URLSearchParams({ api: "1", query: p[0].toFixed(5) + "," + p[1].toFixed(5) }).toString(), null);
+        }
+
+        function start(fromVoice) {
+          const url = navBtn.dataset.url;
+          if (!url) {
+            tw.open();
+            setStatus("Pehle destination batayein · Choose a destination first", "warn");
+            toEl.focus();
+            return;
+          }
+          if (!openExternal(url) || fromVoice) {
+            navBtn.classList.remove("attn"); void navBtn.offsetWidth; navBtn.classList.add("attn");
+            if (fromVoice && !IS_MOBILE) setStatus("Agar naya tab nahi khula to ▶ Start Navigation dabaiye", "warn");
+          }
+        }
+
+        function enterFull() {
+          win.classList.add("mp-full");
+          if (win.requestFullscreen && !IS_MOBILE) win.requestFullscreen().catch(() => {});
+          setTimeout(() => map && map.invalidateSize(), 120);
+        }
+        function exitFull() {
+          win.classList.remove("mp-full");
+          if (document.fullscreenElement === win && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+          setTimeout(() => map && map.invalidateSize(), 120);
+        }
+        $("mpFull").addEventListener("click", () => (win.classList.contains("mp-full") ? exitFull() : enterFull()));
+        document.addEventListener("fullscreenchange", () => {
+          if (!document.fullscreenElement) win.classList.remove("mp-full");
+          setTimeout(() => map && map.invalidateSize(), 120);
+        });
+        window.addEventListener("resize", () => { if (map && !win.hidden) map.invalidateSize(); });
+
+        $("mpForm").addEventListener("submit", (e) => { e.preventDefault(); route(); });
+        $("mpLocate").addEventListener("click", async () => {
+          fromEl.value = "";
+          const p = await locate();
+          if (p && map) { layers.clearLayers(); pin("here", p, "You are here").addTo(layers); map.setView(p, 14); }
+          if (p) fromEl.placeholder = "📍 My location";
+        });
+        document.querySelectorAll("#mpModes [data-mode]").forEach(b => b.addEventListener("click", () => {
+          setMode(b.dataset.mode);
+          if (toEl.value.trim()) route();
+        }));
+        gBtn.addEventListener("click", () => openExternal(gBtn.dataset.url));
+        navBtn.addEventListener("click", () => start(false));
+        $("mpClose").addEventListener("click", () => tw.close());
+
+        // Voice / typed command results from the server.
+        function handle(data) {
+          const d = data.data || {};
+          if (data.kind === "map_route") {
+            if (!d.destination) { tw.open(); ensureMap(); setMode(d.mode); toEl.value = ""; toEl.focus(); return; }
+            route({ source: d.source || "", destination: d.destination, mode: d.mode });
+          } else if (data.kind === "map_nearby") {
+            tw.open(); ensureMap();
+            tripEl.textContent = "Nearby " + (d.label || "");
+            routesEl.textContent = "";
+            note("Results open in Google Maps using your device's location.", "");
+            setLinks(d.google_url, null);
+            if (!openExternal(d.google_url)) { gBtn.classList.remove("attn"); void gBtn.offsetWidth; gBtn.classList.add("attn"); }
+          } else if (data.kind === "map_where") {
+            where();
+          } else if (data.kind === "map_start") {
+            start(true);
+          } else if (data.kind === "map_open") {
+            tw.open(); ensureMap();
+            if (d.google && !openExternal(gBtn.dataset.url || "https://www.google.com/maps")) {
+              gBtn.disabled = false; gBtn.dataset.url = gBtn.dataset.url || "https://www.google.com/maps";
+              gBtn.classList.remove("attn"); void gBtn.offsetWidth; gBtn.classList.add("attn");
+            }
+          } else if (data.kind === "map_close") {
+            tw.close();
+          }
+        }
+
+        // Shareable deep link: /sara#maps?from=Noida&to=Patna&mode=driving
+        function fromHash() {
+          const h = location.hash || "";
+          if (h.indexOf("#maps") !== 0) return;
+          const q = new URLSearchParams(h.slice(h.indexOf("?") + 1));
+          const to = (q.get("to") || "").slice(0, 120), from = (q.get("from") || "").slice(0, 120);
+          if (to) route({ source: from, destination: to, mode: q.get("mode") || "driving" });
+          else { tw.open(); ensureMap(); }
+        }
+        window.addEventListener("hashchange", fromHash);
+        setTimeout(fromHash, 300);
+
+        return { open: () => { tw.open(); ensureMap(); }, close: () => tw.close(), route, where, start, handle,
+                 get isOpen() { return !win.hidden; } };
+      })();
+      window.mapsBox = mapsBox;
 
       // --- Notebook: auto-save, date name by default, rename renames the file ----
       const notebook = (() => {

@@ -64,6 +64,20 @@ CATEGORIES: list[dict] = [
         ],
     },
     {
+        "id": "maps", "icon": "🗺️", "title": "Maps & Navigation",
+        "skills": [
+            {"title": "Rasta & directions", "desc": "Map par route, doori aur andaazit samay; car, paidal, cycle ya public transport.",
+             "examples": [_ex("Mujhe Noida se Patna jana hai"), _ex("Noida se Patna ka rasta dikhao"),
+                          _ex("Delhi airport jana hai"), _ex("noida se patna paidal jana hai")]},
+            {"title": "Aas-paas ki jagah", "desc": "Hospital, petrol pump, ATM, restaurant, hotel, station, EV charging: Google Maps par.",
+             "examples": [_ex("Nearby hospital dikhao"), _ex("Nearest petrol pump"), _ex("Find nearby restaurants")]},
+            {"title": "Meri location", "desc": "Map par aap kahan hain (browser ki anumati se).",
+             "examples": [_ex("Main abhi kahan hoon")]},
+            {"title": "Navigation", "desc": "Google Maps mein turn-by-turn navigation; phone par Maps app.",
+             "examples": [_ex("Start navigation"), _ex("Open Google Maps"), _ex("Close map")]},
+        ],
+    },
+    {
         "id": "live", "icon": "📰", "title": "Live jaankari",
         "skills": [
             {"title": "Khabrein", "desc": "Taaza headlines, kisi bhi vishay par.", "examples": [_ex("aaj ki news"), _ex("cricket news")]},

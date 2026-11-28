@@ -535,6 +535,73 @@ def _launch(label_en: str, label_hi: str, lang: str, hi: bool, candidates, fallb
         emit("error", f"Failed to open {label_en}: {e}")
 
 
+def _maps_command(text: str, hi: bool, web_ui: bool) -> ActionResult | None:
+    """Maps / navigation commands. The dashboard opens its map panel (kinds
+    ``map_route`` / ``map_nearby`` / ``map_start`` / ``map_open`` /
+    ``map_close``); the local CLI opens Google Maps in the default browser.
+    Never opens anything on a cloud server."""
+    from . import navigation as nav
+    from .cloud import is_cloud
+
+    cmd = nav.parse_command(text)
+    if cmd is None:
+        return None
+    action = cmd["action"]
+    data: dict = {"action": action}
+    url = ""
+
+    if action == "route":
+        mode = cmd["mode"]
+        src, dst = cmd.get("source", ""), cmd.get("destination", "")
+        mlabel = nav.mode_label(mode, hi=hi)
+        data.update(source=src, destination=dst, mode=mode)
+        if cmd.get("home"):
+            msg = ("आपके घर का पता सेव नहीं है। मैप में अपना घर का पता लिखिए।" if hi
+                   else "I don't have your home address saved. Please type it in the map.")
+            emit("maps", msg)
+            return ActionResult(ok=False, message=msg, kind="map_route" if web_ui else "chat", data=data)
+        url = nav.directions_url(dst, src, mode)
+        data.update(google_url=url, navigate_url=nav.directions_url(dst, src, mode, navigate=True))
+        if src:
+            msg = (f"{src} से {dst} का रास्ता मैप पर खोल रही हूँ ({mlabel})।" if hi
+                   else f"Opening the route from {src} to {dst} on the map ({mlabel}).")
+        else:
+            msg = (f"आपकी मौजूदा लोकेशन से {dst} का रास्ता मैप पर खोल रही हूँ ({mlabel})।" if hi
+                   else f"Opening directions to {dst} from your current location ({mlabel}).")
+        kind = "map_route"
+    elif action == "nearby":
+        cat = cmd["category"]
+        url = nav.nearby_url(cat)
+        data.update(category=cat, label=nav.category_label(cat, hi=hi), google_url=url)
+        msg = (f"आपके आस-पास के {nav.category_label(cat, hi=True)} Google Maps पर दिखा रही हूँ।" if hi
+               else f"Showing {nav.category_label(cat, hi=False)} near you on Google Maps.")
+        kind = "map_nearby"
+    elif action == "start":
+        msg = ("नेविगेशन शुरू कर रही हूँ। Google Maps खुल रहा है।" if hi
+               else "Starting navigation in Google Maps.")
+        kind = "map_start"
+    elif action == "open":
+        data["google"] = bool(cmd.get("google"))
+        url = "https://www.google.com/maps"
+        msg = (("Google Maps खोल रही हूँ।" if hi else "Opening Google Maps.") if data["google"]
+               else ("मैप खोल रही हूँ।" if hi else "Opening the map."))
+        kind = "map_open"
+    else:  # close
+        msg = "मैप बंद कर दिया है।" if hi else "The map is closed."
+        kind = "map_close"
+
+    emit("maps", msg)
+    if web_ui:
+        return ActionResult(ok=True, message=msg, kind=kind, data=data)
+    # CLI on your own computer: open Google Maps in the default browser.
+    # A cloud server has no user browser, so it only returns the link.
+    if url and not is_cloud():
+        webbrowser.open(url)
+    elif url:
+        msg += " " + url
+    return ActionResult(ok=True, message=msg, kind="task" if url else "chat", data=data)
+
+
 def _cloud_blocked_feature(text: str) -> str | None:
     """CLOUD_MODE: name of the desktop-only feature this command asks for, else None.
 
@@ -544,14 +611,14 @@ def _cloud_blocked_feature(text: str) -> str | None:
     the owner's accounts. Plain questions ("shutdown kaise karte hain") are
     left to the AI, exactly like in LOCAL_MODE.
     """
-    from . import ac, mailer, system, web
+    from . import ac, mailer, navigation, system, web
     from . import apps as _apps
     from . import power_timer as pt
     from .filesystem import resolve_location
     from .intent import is_chat
 
-    if is_chat(text):
-        return None
+    if is_chat(text) or navigation.parse_command(text) is not None:
+        return None        # chat, or a maps command (maps work in the cloud)
 
     def has(*kws) -> bool:
         return _has_kw(text, kws)
@@ -754,6 +821,13 @@ def dispatch_command(
 
     # "meri location kya hai" / "main kahan hoon": the place the dashboard HUD
     # shows (browser GPS), else the internet connection's city.
+    # Smart Maps & Navigation: routes, nearby places, start / open / close map.
+    maps_result = _maps_command(original, hi, web_ui)
+    if maps_result is not None:
+        if not web_ui:
+            speak(maps_result.message, lang=lang)
+        return maps_result
+
     from . import geo
 
     if geo.is_location_question(original):
@@ -764,7 +838,8 @@ def dispatch_command(
         ok, msg = geo.location_reply(hi=hi, ip_info=None if is_cloud() else _netinfo())
         emit("location", msg)
         speak(msg, lang=lang)
-        return ActionResult(ok=ok, message=msg)
+        # The dashboard also shows the spot on its map (browser GPS, with permission).
+        return ActionResult(ok=ok, message=msg, kind="map_where" if web_ui else "chat")
 
     # Ask the trained intent model whether this is just conversation. Questions
     # that merely mention an action word ("exit code kya hai", "shutdown kaise

@@ -13,6 +13,7 @@ requests are spaced out.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -36,6 +37,20 @@ def _first(addr: dict, *keys: str) -> str:
     return ""
 
 
+_turn_lock = threading.Lock()
+
+
+def nominatim_turn() -> None:
+    """Wait until this process may make its next Nominatim request (max one
+    per ~1.1 s, shared by reverse lookups and route place searches)."""
+    global _last_call
+    with _turn_lock:
+        wait = 1.1 - (time.time() - _last_call)
+        if wait > 0:
+            time.sleep(wait)
+        _last_call = time.time()
+
+
 def reverse(lat: float, lon: float) -> dict:
     """Address for (lat, lon). Never raises; ``ok`` is False on failure."""
     global _last_call, _last_place
@@ -44,10 +59,7 @@ def reverse(lat: float, lon: float) -> dict:
         if key in _cache:
             _last_place = _cache[key]
             return _cache[key]
-        wait = 1.1 - (time.time() - _last_call)
-        if wait > 0:
-            time.sleep(wait)
-        _last_call = time.time()
+    nominatim_turn()
     query = urllib.parse.urlencode({
         "format": "jsonv2", "lat": f"{lat:.6f}", "lon": f"{lon:.6f}",
         "zoom": 18, "addressdetails": 1, "accept-language": "en",
@@ -95,9 +107,16 @@ def _words(text: str) -> list[str]:
     return text.lower().replace("?", " ").replace(",", " ").split()
 
 
+# "main abhi kahan hoon", "abhi hum kaha hai", "मैं अभी कहाँ हूँ"
+_WHERE_RE = re.compile(
+    r"^(?:(?:abhi|ab|अभी)\s+)?(?:main|mai|mein|hum|मैं|हम)\s+(?:(?:abhi|ab|is\s+waqt|अभी|इस\s+वक्त)\s+)?"
+    r"(?:kahan|kaha|kahaan|kahna|कहाँ|कहां|कहा)\s+(?:hoon|hu|hun|hai|hain|हूँ|हूं|हैं|है)$"
+)
+
+
 def is_location_question(text: str) -> bool:
     low = " ".join(_words(text))
-    if any(p in low for p in _WHERE_PHRASES):
+    if any(p in low for p in _WHERE_PHRASES) or _WHERE_RE.match(low.strip(" .!।")):
         return True
     words = set(_words(text))
     return bool(words & set(_LOC_WORDS)) and bool(words & set(_SELF_WORDS))
