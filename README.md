@@ -314,7 +314,7 @@ Sara has two modes, set by `SARA_MODE`:
 - **CLOUD_MODE** (`SARA_MODE=cloud`, auto-detected on Render): the dashboard,
   AI chat, browser voice, news, weather, music and games work. Desktop
   controls (power, apps, files, WhatsApp, email, Bluetooth, AC) are disabled.
-  A PIN of at least 8 characters is required, and rate limits are on.
+  A PIN of at least 6 characters is required, and rate limits are on.
 
 `Dockerfile` + `render.yaml` deploy it to Render's **free** plan with
 `healthCheckPath: /health`. `GET /health` is a lightweight liveness check: it

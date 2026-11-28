@@ -27,7 +27,7 @@ LOCAL_MODE = "local"
 CLOUD_MODE = "cloud"
 
 # Minimum PIN length enforced in CLOUD_MODE (LOCAL_MODE keeps short PINs working).
-CLOUD_MIN_PIN_LENGTH = 8
+CLOUD_MIN_PIN_LENGTH = 6
 
 # HTTP routes that control this machine's hardware/desktop or the owner's
 # accounts. In CLOUD_MODE they answer 403 before reaching any handler.

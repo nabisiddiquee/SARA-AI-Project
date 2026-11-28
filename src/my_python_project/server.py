@@ -62,8 +62,11 @@ def _netinfo() -> dict:
     return {**data, "lan_ip": _lan_ip()}
 
 
-def _login_html(*, error: bool = False, locked: bool = False) -> str:
-    """Small themed PIN login page."""
+def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) -> str:
+    """Small themed PIN login page. ``min_len`` (CLOUD_MODE) adds browser-side
+    length validation; the server still checks the PIN itself."""
+    length_attrs = (f' required minlength="{min_len}" title="At least {min_len} characters"'
+                    if min_len else "")
     if locked:
         err = '<div class="err">Too many attempts — wait a few minutes and try again.</div>'
     elif error:
@@ -106,7 +109,7 @@ def _login_html(*, error: bool = False, locked: bool = False) -> str:
     <div class="title">SARA_OS</div>
     <div class="sub">ENTER PIN TO UNLOCK</div>
     <input type="password" name="pin" inputmode="numeric" autocomplete="off"
-           placeholder="••••" autofocus>
+           placeholder="••••" autofocus{length_attrs}>
     <button type="submit">Unlock</button>
     {err}
   </form>
@@ -296,7 +299,8 @@ def create_app() -> FastAPI:
     def login_page(error: int = 0):
         if not auth_token:
             return RedirectResponse(url="/sara")
-        return _login_html(error=error == 1, locked=error == 2)
+        return _login_html(error=error == 1, locked=error == 2,
+                           min_len=cloud.CLOUD_MIN_PIN_LENGTH if is_cloud else 0)
 
     @app.post("/login")
     async def login_submit(request: Request):

@@ -178,7 +178,7 @@ def _login(c: TestClient, pin: str = GOOD_PIN):
     return c.post("/login", data={"pin": pin}, follow_redirects=False)
 
 
-@pytest.mark.parametrize("pin", ["", "1234", "1234567"])
+@pytest.mark.parametrize("pin", ["", "1234", "12345"])
 def test_cloud_without_strong_pin_fails_closed(monkeypatch, pin):
     c = _client(monkeypatch, pin=pin)
     assert c.get("/health").status_code == 200
@@ -186,6 +186,30 @@ def test_cloud_without_strong_pin_fails_closed(monkeypatch, pin):
         r = c.get(path, follow_redirects=False)
         assert r.status_code == 503, path
         assert "SARA_PIN" in r.text
+
+
+def test_cloud_minimum_pin_length_is_six():
+    assert cloud.CLOUD_MIN_PIN_LENGTH == 6
+
+
+def test_cloud_accepts_six_character_pin(monkeypatch):
+    c = _client(monkeypatch, pin="482915")
+    assert c.get("/sara", follow_redirects=False).headers["location"] == "/login"
+    assert _login(c, "48291").headers["location"] == "/login?error=1"
+    assert _login(c, "482915").headers["location"] == "/sara"
+    assert c.get("/sara").status_code == 200
+
+
+def test_cloud_misconfigured_message_mentions_six(monkeypatch):
+    r = _client(monkeypatch, pin="12345").get("/sara")
+    assert r.status_code == 503 and "at least 6 characters" in r.text
+
+
+def test_login_page_minlength_cloud_only(monkeypatch):
+    page = _client(monkeypatch).get("/login").text
+    assert 'minlength="6"' in page and "required" in page
+    local = _client(monkeypatch, mode="local", pin="1234").get("/login").text
+    assert "minlength" not in local
 
 
 def test_cloud_login_flow_and_banner(monkeypatch):
