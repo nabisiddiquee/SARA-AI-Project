@@ -306,6 +306,23 @@ All optional; set in `.env` (git-ignored) or the real environment.
 | `WHATSAPP_SEND_DELAY` | `6` (app) / `12` (web) | seconds to wait before pressing Enter |
 | `WHATSAPP_REQUIRE_FOCUS` | `1` | `0` = press Enter even if WhatsApp isn't focused |
 
+## Cloud deployment (Render, free plan)
+
+Sara has two modes, set by `SARA_MODE`:
+
+- **LOCAL_MODE** (default): everything on your own laptop, unchanged.
+- **CLOUD_MODE** (`SARA_MODE=cloud`, auto-detected on Render): the dashboard,
+  AI chat, browser voice, news, weather, music and games work. Desktop
+  controls (power, apps, files, WhatsApp, email, Bluetooth, AC) are disabled.
+  A PIN of at least 8 characters is required, and rate limits are on.
+
+`Dockerfile` + `render.yaml` deploy it to Render's **free** plan with
+`healthCheckPath: /health`. `GET /health` is a lightweight liveness check: it
+returns `200 {"ok": true, "status": "healthy"}`, makes no AI call or database
+query, and exposes no secrets. See [docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)
+for deployment steps, environment variables, the security model and 10-minute
+cron-job.org monitoring.
+
 ## Tests & linting
 
 ```powershell

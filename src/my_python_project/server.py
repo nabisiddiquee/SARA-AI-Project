@@ -1,22 +1,24 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import socket
 import threading
+import time
 import urllib.request
 import uuid
-import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic, perf_counter, sleep
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from . import cloud, security
 from .actions import dispatch_command
 from .events import emit, list_events
 from .tts import set_muted
+
 
 def _lan_ip() -> str:
     """Best-effort local network IP of this machine."""
@@ -60,16 +62,14 @@ def _netinfo() -> dict:
     return {**data, "lan_ip": _lan_ip()}
 
 
-def _token_for(pin: str) -> str:
-    """Opaque auth-cookie token derived from the PIN."""
-    return hashlib.sha256(f"sara-pin::{pin}".encode()).hexdigest()
-
-
-def _login_html(*, error: bool = False) -> str:
+def _login_html(*, error: bool = False, locked: bool = False) -> str:
     """Small themed PIN login page."""
-    err = (
-        '<div class="err">Wrong PIN — try again.</div>' if error else '<div class="err"></div>'
-    )
+    if locked:
+        err = '<div class="err">Too many attempts — wait a few minutes and try again.</div>'
+    elif error:
+        err = '<div class="err">Wrong PIN — try again.</div>'
+    else:
+        err = '<div class="err"></div>'
     return f"""
 <!doctype html>
 <html lang="en"><head>
@@ -114,14 +114,37 @@ def _login_html(*, error: bool = False) -> str:
 """
 
 
+# CLOUD_MODE input caps: keep AI prompts and TTS jobs a sane size.
+_MAX_COMMAND_CHARS = 2000
+_MAX_TTS_CHARS = 3000
+
+_CLOUD_BANNER = """
+<div id="saraCloudNote" role="status" style="position:fixed;left:50%;bottom:12px;transform:translateX(-50%);
+  z-index:99999;max-width:min(560px,calc(100vw - 32px));padding:10px 36px 10px 14px;border-radius:10px;
+  background:rgba(10,20,35,.92);border:1px solid rgba(34,211,238,.4);color:#cffafe;
+  font:12.5px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.4)">
+  &#9729;&#65039; <b>Cloud mode</b> &mdash; chat, voice, news, weather, music, radio, Quran and games work.
+  Desktop controls (apps, power, files, Bluetooth, AC, WhatsApp, email) run only on your own computer.
+  <button type="button" aria-label="Dismiss" onclick="this.parentNode.remove();try{sessionStorage.setItem('saraCloudNote','1')}catch(e){}"
+    style="position:absolute;top:6px;right:8px;background:none;border:0;color:#67e8f9;font-size:16px;cursor:pointer">&times;</button>
+</div>
+<script>try{if(sessionStorage.getItem('saraCloudNote'))document.getElementById('saraCloudNote').remove()}catch(e){}</script>
+"""
+
+
+def _with_cloud_banner(html: str) -> str:
+    """Insert the cloud-mode notice just before the page's closing </body>."""
+    i = html.rfind("</body>")
+    return html if i < 0 else html[:i] + _CLOUD_BANNER + html[i:]
+
+
 def _normalize_text(text: str) -> str:
     return " ".join(text.lower().strip().split())
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="my_python_project", version="0.1.0")
-
-    # Load .env so SARA_PIN (and other settings) are available at startup.
+    # Load .env so SARA_PIN / SARA_MODE (and other settings) are available at
+    # startup. Real environment variables (e.g. Render's) always win.
     try:
         from .ai import _load_dotenv
 
@@ -129,25 +152,62 @@ def create_app() -> FastAPI:
     except Exception:  # noqa: BLE001
         pass
 
-    # New Gmail / WhatsApp message alerts (only while the server is running).
-    @app.on_event("startup")
-    def _start_inbox_watch() -> None:
-        from . import captures_mail, inbox
+    is_cloud = cloud.is_cloud()
 
-        inbox.start()
-        captures_mail.start()
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # New Gmail / WhatsApp message alerts (only while the server is running).
+        # They read the owner's Gmail and Windows notifications, so LOCAL_MODE only.
+        if not is_cloud:
+            from . import captures_mail, inbox
+
+            inbox.start()
+            captures_mail.start()
+        yield
+
+    # The interactive API docs list every route; not needed on a public server.
+    docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if is_cloud else {}
+    app = FastAPI(title="my_python_project", version="0.1.0", lifespan=lifespan, **docs)
+    app.state.mode = cloud.mode()
 
     # A fresh id each time the server process starts. The UI re-asks the user's
     # name whenever this changes (i.e. on every server restart).
     run_id = uuid.uuid4().hex
 
-    # Optional PIN lock. When SARA_PIN is set, every page/API requires a login
-    # cookie — important when serving on the network (`serve --lan`).
+    # PIN lock. When SARA_PIN is set, every page/API requires a login cookie —
+    # important when serving on the network (`serve --lan`). CLOUD_MODE makes it
+    # mandatory: without a PIN of at least CLOUD_MIN_PIN_LENGTH characters the
+    # server fails closed and serves nothing but /health.
     pin = os.environ.get("SARA_PIN", "").strip()
-    auth_token = _token_for(pin) if pin else ""
+    misconfigured = is_cloud and len(pin) < cloud.CLOUD_MIN_PIN_LENGTH
+    auth_token = security.session_token(pin, security.server_secret()) if pin else ""
     _cookie = "sara_auth"
     # Reachable without logging in.
     _open_paths = {"/login", "/health", "/favicon.ico"}
+
+    # Rate limits (per client, per minute). On by default in CLOUD_MODE only, so
+    # LOCAL_MODE behaves exactly as before unless you opt in via the env vars.
+    general_limit = security.SlidingWindowLimiter(
+        security.env_int("SARA_RATE_LIMIT", 600 if is_cloud else 0), 60)
+    heavy_limit = security.SlidingWindowLimiter(
+        security.env_int("SARA_HEAVY_RATE_LIMIT", 30 if is_cloud else 0), 60)
+    # Global daily cap on requests that may call the paid AI API.
+    ai_budget = security.DailyBudget(
+        security.env_int("SARA_AI_DAILY_LIMIT", 300 if is_cloud else 0))
+    login_guard = security.LoginGuard()
+    # Endpoints that call an AI model or a third-party service.
+    _heavy_paths = {"/run", "/tts", "/remote/say", "/ac/ask", "/profile/lookup",
+                    "/news/article", "/yt/search", "/geo/reverse", "/radio/stations"}
+    _ai_paths = {"/run", "/remote/say", "/ac/ask"}
+    _max_body = 1_000_000 if is_cloud else 0       # bytes; 0 = no limit
+
+    def _ip(request: Request) -> str:
+        peer = request.client.host if request.client else None
+        return security.client_ip(request.headers, peer, behind_proxy=is_cloud)
+
+    def _too_many(retry: int, what: str = "Too many requests") -> Response:
+        return JSONResponse({"ok": False, "error": f"{what}. Try again in {retry}s."},
+                            status_code=429, headers={"Retry-After": str(retry)})
 
     # Paths that fire on a timer from the UI; logging them would flood the feed.
     _quiet_paths = {"/events", "/health", "/favicon.ico", "/logs/backend"}
@@ -162,16 +222,20 @@ def create_app() -> FastAPI:
     _tts_cache: dict[tuple[str, str, str], bytes] = {}
     _TTS_CACHE_MAX = 48
 
+    def _secure_headers(response: Response) -> Response:
+        for k, v in security.BASE_SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        if is_cloud:
+            response.headers.setdefault(*security.HSTS_HEADER)
+        return response
+
     @app.middleware("http")
     async def gate_and_log(request: Request, call_next):
         path = request.url.path
-        # Enforce the PIN lock (if configured) before anything else.
-        if auth_token and path not in _open_paths:
-            if request.cookies.get(_cookie) != auth_token:
-                # Send browser page-loads to the login screen; fail API calls.
-                if request.method == "GET" and path in {"/", "/sara", "/ui"}:
-                    return RedirectResponse(url="/login")
-                return Response("Unauthorized", status_code=401)
+        if path != "/health":
+            early = _gate(request, path)
+            if early is not None:
+                return _secure_headers(early)
         # Every request goes to the BACKEND log with its status and time taken
         # (path only: query strings can carry text the user typed).
         t0 = perf_counter()
@@ -184,28 +248,80 @@ def create_app() -> FastAPI:
         status = response.status_code
         if path not in _quiet_paths and (path not in _poll_paths or status >= 400 or ms > 1500):
             backend_log.request(request.method, path, status, ms)
-        return response
+        return _secure_headers(response)
+
+    def _gate(request: Request, path: str) -> Response | None:
+        """Checks run before any route. Returns a response to stop the request."""
+        # CLOUD_MODE without a strong PIN: fail closed rather than go public open.
+        if misconfigured and path != "/favicon.ico":
+            return Response(
+                "Sara is not configured: set SARA_PIN (at least "
+                f"{cloud.CLOUD_MIN_PIN_LENGTH} characters) in the server environment.",
+                status_code=503, media_type="text/plain",
+            )
+        ip = _ip(request)
+        ok, retry = general_limit.hit(ip)
+        if not ok:
+            return _too_many(retry)
+        if _max_body:
+            try:
+                size = int(request.headers.get("content-length") or 0)
+            except ValueError:
+                size = 0
+            if size > _max_body:
+                return JSONResponse({"ok": False, "error": "Request too large."}, status_code=413)
+        # Enforce the PIN lock (if configured).
+        if auth_token and path not in _open_paths:
+            if not security.tokens_match(request.cookies.get(_cookie), auth_token):
+                # Send browser page-loads to the login screen; fail API calls.
+                if request.method == "GET" and path in {"/", "/sara", "/ui"}:
+                    return RedirectResponse(url="/login")
+                return Response("Unauthorized", status_code=401)
+        # Desktop-only routes don't exist on a cloud server.
+        if is_cloud and cloud.is_blocked_path(path):
+            return JSONResponse(
+                {"ok": False, "error": "This feature only works when Sara runs on your own computer.",
+                 "mode": cloud.CLOUD_MODE},
+                status_code=403,
+            )
+        if path in _heavy_paths:
+            ok, retry = heavy_limit.hit(ip)
+            if not ok:
+                return _too_many(retry)
+            if path in _ai_paths and request.method == "POST" and not ai_budget.take():
+                return _too_many(3600, "Daily AI request limit reached")
+        return None
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(error: int = 0):
         if not auth_token:
             return RedirectResponse(url="/sara")
-        return _login_html(error=bool(error))
+        return _login_html(error=error == 1, locked=error == 2)
 
     @app.post("/login")
     async def login_submit(request: Request):
         # Parse the urlencoded form body directly (avoids a python-multipart dep).
         from urllib.parse import parse_qs
 
+        if not auth_token:
+            return RedirectResponse(url="/sara", status_code=303)
+        ip = _ip(request)
+        if login_guard.blocked(ip):
+            backend_log.add("WARNING", "auth", "Login locked: too many wrong PINs")
+            return RedirectResponse(url="/login?error=2", status_code=303)
         body = (await request.body()).decode("utf-8", "ignore")
         entered = (parse_qs(body).get("pin", [""])[0]).strip()
-        if auth_token and _token_for(entered) == auth_token:
+        given = security.session_token(entered, security.server_secret())
+        if security.tokens_match(given, auth_token):
             resp = RedirectResponse(url="/sara", status_code=303)
             resp.set_cookie(
                 _cookie, auth_token, httponly=True, samesite="lax",
+                secure=is_cloud,           # cloud is HTTPS-only; LAN stays plain HTTP
                 max_age=60 * 60 * 24 * 30,
             )
             return resp
+        login_guard.failed(ip)
+        backend_log.add("WARNING", "auth", "Wrong PIN entered")
         return RedirectResponse(url="/login?error=1", status_code=303)
 
     @app.get("/logout")
@@ -214,9 +330,28 @@ def create_app() -> FastAPI:
         resp.delete_cookie(_cookie)
         return resp
 
-    @app.get("/health")
+    # Redirect root (and the old /ui path) to the Sara dashboard. Registered here
+    # (not on the module-level app) so `--factory` deployments get them too.
+    @app.get("/", response_class=RedirectResponse)
+    def root_redirect():
+        return RedirectResponse(url="/sara")
+
+    @app.get("/ui", response_class=RedirectResponse)
+    def ui_redirect():
+        return RedirectResponse(url="/sara")
+
+    # Liveness probe for Render's healthCheckPath and external uptime monitors
+    # (cron-job.org). Deliberately trivial: no AI calls, no database, no
+    # network I/O, no secrets or version/host details — it only proves the
+    # process is up and serving requests. Open without the PIN (see
+    # _open_paths) and kept out of the request log (see _quiet_paths).
+    # HEAD is accepted too, since some monitors probe with HEAD.
+    @app.api_route("/health", methods=["GET", "HEAD"], include_in_schema=False)
     def health():
-        return {"ok": True}
+        return JSONResponse(
+            {"ok": True, "status": "healthy"},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/netinfo")
     def netinfo():
@@ -349,11 +484,14 @@ def create_app() -> FastAPI:
         except Exception:  # noqa: BLE001 - Bluetooth is optional
             pass
 
-    threading.Thread(target=_start_bt_auto, name="bt-auto-start", daemon=True).start()
+    # Desktop background workers: Bluetooth auto-connect and the AC poller /
+    # scheduler. Neither makes sense on a cloud server.
+    if not is_cloud:
+        threading.Thread(target=_start_bt_auto, name="bt-auto-start", daemon=True).start()
 
-    from . import ac as _ac_mod
+        from . import ac as _ac_mod
 
-    _ac_mod.start(emit)
+        _ac_mod.start(emit)
 
     # --- AC screen: Blue Star Smart AC through its cloud ---
     @app.get("/ac/state")
@@ -488,7 +626,6 @@ def create_app() -> FastAPI:
     @app.post("/ac/ask")
     def ac_ask(text: str):
         """The AI assistant box: AC voice commands typed in, plus usage questions."""
-        import re
 
         from . import ac
         from .actions import _ac_command, is_hindi
@@ -508,7 +645,8 @@ def create_app() -> FastAPI:
     # Daily jobs (e.g. "send today's note on WhatsApp at 11:59:58 PM").
     from . import schedule as _schedule
 
-    _schedule.start(emit)
+    if not is_cloud:   # daily WhatsApp note sender drives the desktop app
+        _schedule.start(emit)
 
     @app.get("/schedule")
     def schedule_list():
@@ -564,10 +702,9 @@ def create_app() -> FastAPI:
     def session():
         # The UI compares this against the saved profile; a new id means the
         # server restarted, so it asks for the name again.
-        return {"run_id": run_id}
+        return {"run_id": run_id, "mode": cloud.mode()}
 
-    @app.get("/sara", response_class=HTMLResponse)
-    def sara():
+    def _sara_html():
         return """
 <!doctype html>
 <html lang="en">
@@ -10006,6 +10143,16 @@ def create_app() -> FastAPI:
 </html>
 """
 
+    # The dashboard page. CLOUD_MODE adds a small dismissible notice explaining
+    # which desktop controls are off; the page is otherwise unchanged.
+    _sara_page = _sara_html()
+    if is_cloud:
+        _sara_page = _with_cloud_banner(_sara_page)
+
+    @app.get("/sara", response_class=HTMLResponse)
+    def sara():
+        return _sara_page
+
     @app.get("/favicon.ico")
     def favicon():
         # Prevent 404 logs in system monitor for favicon requests
@@ -10041,6 +10188,8 @@ def create_app() -> FastAPI:
 
         if not text.strip():
             return Response(status_code=204)
+        if is_cloud:
+            text = text[:_MAX_TTS_CHARS]
         key = (text, lang, gender, speech_settings())   # new speed/volume -> fresh audio
         cached = _tts_cache.get(key)
         if cached is not None:
@@ -10063,6 +10212,9 @@ def create_app() -> FastAPI:
         in_page: bool = False,
         reply_lang: str = "",
     ):
+        if is_cloud:
+            text = text[:_MAX_COMMAND_CHARS]
+            delay_seconds = min(max(delay_seconds, 0.0), 10.0)   # don't pin worker threads
         t = _normalize_text(text)
 
         def _maybe_countdown(delay: float) -> None:
@@ -10402,15 +10554,4 @@ REMOTE_HTML = r"""<!doctype html>
 
 
 app = create_app()
-
-
-# Redirect root (and the old /ui path) to the Sara dashboard for convenience.
-@app.get("/", response_class=RedirectResponse)
-def root_redirect():
-    return RedirectResponse(url="/sara")
-
-
-@app.get("/ui", response_class=RedirectResponse)
-def ui_redirect():
-    return RedirectResponse(url="/sara")
 

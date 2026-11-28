@@ -1,0 +1,13 @@
+# Runtime dependencies for the CLOUD deployment (Docker / Render).
+# Desktop-only extras (voice/vosk, camera, pyautogui, winrt, pyttsx3) are
+# deliberately left out: they need a screen, microphone or Windows.
+# For local development use:  pip install -e ".[web,ai,neural,time,dev]"
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+anthropic>=0.40
+# Neural voices for /tts (the browser falls back to its own voice if this fails).
+edge-tts>=6
+# IANA time zones for "time in <city>" on slim Linux images.
+tzdata>=2024.1
+# Optional: ChatGPT as the AI provider (set AI_PROVIDER=openai + OPENAI_API_KEY).
+# openai>=1.0

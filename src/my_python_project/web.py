@@ -78,8 +78,8 @@ _YT_VERBS = r"(?:chalao|chala do|chalado|lagao|laga do|bajao|baja do|play karo|p
 _YT_ON = r"(?:youtube|you tube|यूट्यूब)\s+(?:par|pe|pr|mein|me|on|पर|पे|में)"
 
 _YOUTUBE_PLAY = [
-    rf"^(?:play|search)\s+(.+?)\s+(?:on|in)\s+(?:youtube|you tube)$",
-    rf"^(?:youtube|you tube)\s+(?:play|search)\s+(.+)$",
+    r"^(?:play|search)\s+(.+?)\s+(?:on|in)\s+(?:youtube|you tube)$",
+    r"^(?:youtube|you tube)\s+(?:play|search)\s+(.+)$",
     rf"^{_YT_ON}\s+(.+?)(?:\s+{_YT_VERBS})?$",
     rf"^(.+?)\s+{_YT_ON}\s+{_YT_VERBS}$",
 ]

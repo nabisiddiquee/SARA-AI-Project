@@ -26,6 +26,8 @@ import webbrowser
 from importlib.util import find_spec
 from pathlib import Path
 
+from .cloud import desktop_only
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # A run of digits (with optional spaces/dashes) that looks like a phone number.
@@ -185,6 +187,7 @@ def _schedule_autosend(default_delay: float = 8.0) -> None:
     threading.Thread(target=_job, daemon=True).start()
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def open_whatsapp(*, hi: bool = False) -> tuple[bool, str]:
     """Open the WhatsApp desktop app (or WhatsApp Web as a fallback)."""
     try:
@@ -197,6 +200,7 @@ def open_whatsapp(*, hi: bool = False) -> tuple[bool, str]:
     return True, ("व्हाट्सएप खोल रही हूँ..." if hi else "Opening WhatsApp...")
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def send_message(number: str, text: str, *, hi: bool = False) -> tuple[bool, str]:
     """Open a WhatsApp chat for ``number`` with ``text`` pre-filled, and (if
     automation is available) press Send."""
@@ -228,6 +232,7 @@ def send_message(number: str, text: str, *, hi: bool = False) -> tuple[bool, str
     )
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def handle_whatsapp(text: str, *, hi: bool = False, lang: str = "en") -> tuple[bool, str]:
     """Decide between opening WhatsApp and sending a message, then do it."""
     number, message = _parse(text)

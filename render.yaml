@@ -1,0 +1,40 @@
+# Render Blueprint for the Sara web dashboard (FastAPI, CLOUD_MODE).
+# FREE PLAN ONLY — do not change `plan` or add paid features without approval.
+# Setup guide: docs/DEPLOY_RENDER.md
+services:
+  - type: web
+    name: sara-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Uncomment to pick a region (the free plan is available in all of them).
+    # region: singapore
+    # Lightweight liveness probe: no auth, no AI call, no database, no secrets.
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      # Desktop controls off, PIN mandatory, rate limits on (also auto-detected
+      # on Render; set explicitly so intent is clear).
+      - key: SARA_MODE
+        value: cloud
+      # Signs login cookies so sessions survive restarts. Render generates a
+      # random value once; it is never stored in git.
+      - key: SARA_SECRET_KEY
+        generateValue: true
+      # --- Secrets: entered in the Render dashboard (sync: false = never in git) ---
+      # REQUIRED. At least 8 characters; without it the app serves only /health.
+      - key: SARA_PIN
+        sync: false
+      # Sara's AI brain. Without it chat falls back to built-in replies.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # --- Optional tuning (defaults shown) ---
+      # - key: SARA_RATE_LIMIT         # requests / minute / client (all routes)
+      #   value: "600"
+      # - key: SARA_HEAVY_RATE_LIMIT   # / minute / client for AI, TTS and lookups
+      #   value: "30"
+      # - key: SARA_AI_DAILY_LIMIT     # AI commands per UTC day, all users together
+      #   value: "300"
+      # - key: SARA_CITY               # default city for weather
+      #   value: Darbhanga

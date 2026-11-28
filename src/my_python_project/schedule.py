@@ -14,6 +14,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .cloud import desktop_only
+
 FILE = Path(__file__).resolve().parents[2] / ".sara_schedule.json"
 GRACE_SECONDS = 120
 _lock = threading.Lock()
@@ -69,6 +71,7 @@ def scheduled_number() -> str:
     return job["number"] if job else ""
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def send_note(name: str, number: str = "") -> tuple[bool, str]:
     """Send note ``name`` on WhatsApp now (to ``number``, else the scheduled one)."""
     from . import notes

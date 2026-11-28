@@ -18,6 +18,8 @@ import re
 import subprocess
 import threading
 
+from .cloud import desktop_only
+
 # Words that name the machine, so "computer off karo" is understood as a power
 # command rather than, say, closing an app.
 SYSTEM_NOUNS = ("system", "computer", "pc", "laptop", "machine",
@@ -215,6 +217,7 @@ def _run(cmd) -> bool:
         return False
 
 
+@desktop_only(False)
 def do_sleep() -> bool:
     # Win32 SetSuspendState(hibernate=False): the old "rundll32 powrprof.dll,
     # SetSuspendState 0,1,0" passes bad arguments and hibernates when hibernation is on.
@@ -224,14 +227,17 @@ def do_sleep() -> bool:
     return True
 
 
+@desktop_only(False)
 def do_lock() -> bool:
     return _run("rundll32.exe user32.dll,LockWorkStation")
 
 
+@desktop_only(False)
 def do_restart(seconds: int = 0) -> bool:
     return _run(f"shutdown /r /t {int(max(0, seconds))}")
 
 
+@desktop_only(False)
 def do_shutdown(seconds: int = 0) -> bool:
     return _run(f"shutdown /s /t {int(max(0, seconds))}")
 

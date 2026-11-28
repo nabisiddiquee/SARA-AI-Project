@@ -9,6 +9,7 @@ import webbrowser
 from dataclasses import dataclass
 from time import monotonic
 
+from .cloud import desktop_only
 from .events import emit
 from .notify import notify
 from .tts import speak
@@ -146,6 +147,10 @@ _stop_camera_event = threading.Event()
 
 
 def open_camera(*, max_seconds: float = 10.0) -> ActionResult:
+    from .cloud import is_cloud
+
+    if is_cloud():   # OpenCV window on the server makes no sense; the dashboard uses the browser camera
+        return ActionResult(ok=False, message="The desktop camera window only works on your own computer.", kind="task")
     _stop_camera_event.clear()
     try:
         import cv2  # type: ignore
@@ -517,6 +522,7 @@ def _web_result(req: dict, hi: bool) -> ActionResult:
     return ActionResult(ok=True, message=msg, kind="task")
 
 
+@desktop_only(None)
 def _launch(label_en: str, label_hi: str, lang: str, hi: bool, candidates, fallback) -> None:
     """Launch the first existing executable from ``candidates``, else ``fallback``."""
     path = next((p for p in candidates if p and os.path.exists(p)), None)
@@ -527,6 +533,71 @@ def _launch(label_en: str, label_hi: str, lang: str, hi: bool, candidates, fallb
             subprocess.Popen(fallback, shell=True)
     except Exception as e:  # noqa: BLE001
         emit("error", f"Failed to open {label_en}: {e}")
+
+
+def _cloud_blocked_feature(text: str) -> str | None:
+    """CLOUD_MODE: name of the desktop-only feature this command asks for, else None.
+
+    Mirrors the detection used by the branches of ``dispatch_command`` (same
+    parsers / keywords) so these commands get a clear "only on your own
+    computer" reply instead of reaching handlers that drive this machine or
+    the owner's accounts. Plain questions ("shutdown kaise karte hain") are
+    left to the AI, exactly like in LOCAL_MODE.
+    """
+    from . import ac, mailer, system, web
+    from . import apps as _apps
+    from . import power_timer as pt
+    from .filesystem import resolve_location
+    from .intent import is_chat
+
+    if is_chat(text):
+        return None
+
+    def has(*kws) -> bool:
+        return _has_kw(text, kws)
+
+    t = " ".join(text.lower().split())
+    if has("whatsapp", "whatsap", "watsapp", "watsap", "वाट्सएप", "व्हाट्सएप") or (
+        has("message", "msg", "msge", "text", "bhejo", "bhej", "sms")
+        and re.search(r"\d[\d\s-]{6,}\d", text)
+    ):
+        return "WhatsApp"
+    if ac.parse_command(text) is not None:
+        return "AC control"
+    if re.search(_BT, t):
+        return "Bluetooth"
+    if mailer.is_email_request(text) and (
+        has("bhejo", "bhej", "send", "karo", "kar", "likho", "write", "draft", "भेजो", "करो", "लिखो")
+        or mailer.find_recipient(text)[0]
+    ):
+        return "Email"
+    if not has("cam", "camera", "camra", "कैमरा", "کیمرہ") and (
+        system.is_power_cancel(text) or system.is_sleep(text) or system.is_lock(text)
+        or system.is_restart(text) or system.is_shutdown(text)
+        or pt.is_wake_request(text) or pt.is_sleep_word(text)
+    ):
+        return "System power control"
+    if has("animation", "matrix", "binary rain", "matrix rain", "binary animation",
+           "एनिमेशन", "एनीमेशन", "मैट्रिक्स"):
+        return "The full-screen animation"
+    if web.parse(text):          # websites / YouTube open in the browser: allowed
+        return None
+    if has(*_apps.APP_CLOSE_VERBS) and _apps.extract_app_name(text, _apps.APP_CLOSE_VERBS):
+        return "Closing desktop apps"
+    open_kws = ("open", "start", "on", "kholo", "chalu", "ओपन", "खोल", "चालू", "स्टार्ट", "کھول", "شروع")
+    if has("notepad++", "open notepad", "intellij", "open idea", "openvpn", "open vpn") or (
+        has(*open_kws) and _apps.find_app(text)
+    ):
+        return "Opening desktop apps"
+    fs_nouns = ("folder", "folders", "file", "files", "drive", "directory", "फ़ोल्डर", "फाइल", "फ़ाइल", "फोल्डर")
+    if has("list", "dikhao", "dikha", "contents", "kya hai", "kya h") and (
+        resolve_location(text)[0] is not None or has(*fs_nouns)
+    ):
+        return "Browsing this computer's files"
+    if has("create", "make", "new", "naya", "banao", "banaao", "banado", "banaado", "bana", "bna",
+           "banade", "banaye", "banaiye", "banana", "बनाओ", "बना", "बनाना", "बनाइए", "नया") and has(*fs_nouns):
+        return "Creating files and folders"
+    return None
 
 
 def dispatch_command(
@@ -577,6 +648,17 @@ def dispatch_command(
         emit("email", msg)
         speak(msg, lang=lang)
         return ActionResult(ok=ok, message=msg)
+
+    # CLOUD_MODE: desktop / personal-account commands are answered here and
+    # never reach their handlers (which would drive the server machine).
+    from .cloud import desktop_only_message, is_cloud
+
+    if is_cloud():
+        blocked = _cloud_blocked_feature(original)
+        if blocked:
+            msg = desktop_only_message(blocked, hi=hi)
+            emit("system", msg)
+            return ActionResult(ok=False, message=msg, kind="task")
 
     # "tum kya kya kar sakti ho" / "help" / "skills dikhao": the Skills window.
     from . import skills
@@ -677,7 +759,9 @@ def dispatch_command(
     if geo.is_location_question(original):
         from .server import _netinfo
 
-        ok, msg = geo.location_reply(hi=hi, ip_info=_netinfo())
+        # In the cloud the IP lookup would find the server's data centre, not
+        # the user, so only the browser's own (GPS) location is used there.
+        ok, msg = geo.location_reply(hi=hi, ip_info=None if is_cloud() else _netinfo())
         emit("location", msg)
         speak(msg, lang=lang)
         return ActionResult(ok=ok, message=msg)
@@ -1136,7 +1220,7 @@ def dispatch_command(
     return ActionResult(ok=res.ok, message=res.text)
 
 
-def _power_timer_command(original: str, hi: bool, web_ui: bool = False) -> "ActionResult | None":
+def _power_timer_command(original: str, hi: bool, web_ui: bool = False) -> ActionResult | None:
     """Schedule / cancel a timed sleep or wake. None when the text isn't one."""
     import re as _re
     from datetime import datetime, timedelta

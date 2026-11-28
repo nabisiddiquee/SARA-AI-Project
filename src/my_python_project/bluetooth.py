@@ -22,6 +22,8 @@ import threading
 import time
 import uuid
 
+from .cloud import desktop_only
+
 SCAN_SECONDS = 30
 _CLASSIC = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}"
 _LE = "{bb7bb05e-5972-42b5-94fc-76eaa7084d49}"
@@ -101,7 +103,7 @@ class _GUID(ctypes.Structure):
                 ("d4", ctypes.c_ubyte * 8)]
 
     @classmethod
-    def of(cls, text: str) -> "_GUID":
+    def of(cls, text: str) -> _GUID:
         g = cls()
         ctypes.memmove(ctypes.byref(g), uuid.UUID(text).bytes_le, 16)
         return g
@@ -206,7 +208,9 @@ def _audio_command(mac: str, prop_id: int) -> bool:
 
 async def _paired_async() -> list[dict]:
     from winrt.windows.devices.bluetooth import (
-        BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice,
+        BluetoothConnectionStatus,
+        BluetoothDevice,
+        BluetoothLEDevice,
     )
     from winrt.windows.devices.enumeration import DeviceInformation
 
@@ -290,6 +294,7 @@ def _record(info) -> None:
         _nearby[mac] = rec
 
 
+@desktop_only(False)
 def start_scan(seconds: int = SCAN_SECONDS) -> bool:
     """Start a background search for nearby devices. False if one is running."""
     with _lock:
@@ -348,6 +353,7 @@ def _scan_thread(seconds: int) -> None:
 
 # --- pairing -------------------------------------------------------------------------
 
+@desktop_only(False)
 def pair(device_id: str) -> bool:
     """Start pairing in the background; follow it with ``state()["pairing"]``."""
     if _pairing.get("stage") in ("pairing", "confirm_pin", "provide_pin", "display_pin"):
@@ -386,7 +392,9 @@ def _pair_thread(device_id: str) -> None:
 
 async def _pair_async(device_id: str) -> tuple[bool, str]:
     from winrt.windows.devices.enumeration import (
-        DeviceInformation, DevicePairingKinds, DevicePairingResultStatus,
+        DeviceInformation,
+        DevicePairingKinds,
+        DevicePairingResultStatus,
     )
 
     info = await DeviceInformation.create_from_id_async(device_id)
@@ -429,6 +437,7 @@ async def _pair_async(device_id: str) -> tuple[bool, str]:
     return ok, result.status.name
 
 
+@desktop_only((False, ""))
 def unpair(device_id: str) -> tuple[bool, str]:
     async def go():
         from winrt.windows.devices.enumeration import DeviceInformation, DeviceUnpairingResultStatus
@@ -468,7 +477,9 @@ def _source_macs() -> set[str]:
 async def _playback_connect_async(mac: str) -> bool:
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.media.audio import (
-        AudioPlaybackConnection, AudioPlaybackConnectionOpenResultStatus, AudioPlaybackConnectionState,
+        AudioPlaybackConnection,
+        AudioPlaybackConnectionOpenResultStatus,
+        AudioPlaybackConnectionState,
     )
 
     key = _norm_mac(mac)
@@ -514,6 +525,7 @@ def is_source(mac: str) -> bool:
     return _norm_mac(mac) in _source_macs()
 
 
+@desktop_only(False)
 def connect(mac: str) -> bool:
     """Connect a paired device: phones via AudioPlaybackConnection,
     headsets / speakers via their audio filter. True only on success for
@@ -529,6 +541,7 @@ def connect(mac: str) -> bool:
     return _audio_command(mac, _RECONNECT)
 
 
+@desktop_only(False)
 def disconnect(mac: str) -> bool:
     if is_source(mac) and _playback_disconnect(mac):
         return True

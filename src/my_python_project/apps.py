@@ -15,6 +15,8 @@ import glob
 import os
 import subprocess
 
+from .cloud import desktop_only
+
 _USER = os.path.expanduser("~")
 
 # Known applications. ``candidates`` are tried first (first existing one wins);
@@ -138,6 +140,7 @@ def _resolve_candidate(app: dict) -> str | None:
     return None
 
 
+@desktop_only(False)
 def launch_app(app: dict) -> bool:
     """Launch ``app`` via its resolved path, falling back to a shell command.
 
@@ -243,6 +246,7 @@ def resolve_shortcut(query: str) -> tuple[str, str] | None:
     return best if best_score >= 50 else None
 
 
+@desktop_only((False, ""))
 def open_by_name(query: str) -> tuple[bool, str]:
     """Open any installed app by name via its Start Menu shortcut.
 
@@ -273,6 +277,7 @@ _CLOSE_BLOCKLIST = {
 }
 
 
+@desktop_only((False, "that app"))
 def close_by_name(name: str) -> tuple[bool, str]:
     """Close a running app by name using ``taskkill``.
 
