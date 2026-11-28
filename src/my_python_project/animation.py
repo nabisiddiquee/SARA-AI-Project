@@ -18,6 +18,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .cloud import desktop_only
+
 # Green shades from brightest (head) to darkest (tail of the trail).
 _TRAIL_COLORS = (
     "#CCFFCC", "#66FF66", "#33DD33", "#22AA22", "#158015",
@@ -55,6 +57,7 @@ class _Rain:
                 self.speeds[c] = random.choice((1, 1, 2))
 
 
+@desktop_only(False)
 def play_matrix_rain(*, charset: str = "SARA", max_seconds: float = 60.0) -> bool:
     """Show the full-screen rain using characters from ``charset``.
 
@@ -135,6 +138,7 @@ def play_matrix_rain(*, charset: str = "SARA", max_seconds: float = 60.0) -> boo
     return True
 
 
+@desktop_only(False)
 def launch_matrix_rain(charset: str = "SARA") -> bool:
     """Open the rain in its own process.
 

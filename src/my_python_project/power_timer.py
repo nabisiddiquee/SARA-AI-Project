@@ -21,8 +21,10 @@ import ctypes
 import re
 import sys
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Callable
+
+from .cloud import desktop_only
 
 Notify = Callable[[str, str], None]          # (message_hi, message_en)
 
@@ -138,6 +140,7 @@ def _win() -> bool:
     return sys.platform == "win32"
 
 
+@desktop_only(False)
 def sleep_now() -> bool:
     """Sleep (never hibernate): SetSuspendState(hibernate=FALSE, force=FALSE, disableWake=FALSE)."""
     if not _win():
@@ -177,6 +180,7 @@ class _Timers:
 T = _Timers()
 
 
+@desktop_only(None)
 def schedule_sleep(at: datetime, notify: Notify) -> None:
     cancel_sleep()
     ev = threading.Event()
@@ -211,6 +215,7 @@ def cancel_sleep() -> bool:
     return had
 
 
+@desktop_only(False)
 def schedule_wake(at: datetime, notify: Notify) -> bool:
     """Arm a resume-capable waitable timer for `at`. False if Windows refused."""
     if not _win():

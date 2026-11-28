@@ -116,7 +116,9 @@ async def _whatsapp_toasts() -> list[tuple[int, str, str]]:
 def _whatsapp_loop() -> None:
     try:
         from winrt.windows.ui.notifications.management import (
-            UserNotificationListener, UserNotificationListenerAccessStatus)
+            UserNotificationListener,
+            UserNotificationListenerAccessStatus,
+        )
     except ImportError:
         return
     allowed = asyncio.run(_request_access(UserNotificationListener))

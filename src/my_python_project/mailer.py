@@ -1,6 +1,6 @@
 """Send emails by voice: Claude writes the email, you confirm, Sara sends it.
 
-    "alammaruti@gmail.com ko email bhejo kal meeting 5 baje hai"
+    "abc@gmail.com ko email bhejo kal meeting 5 baje hai"
     "boss ko email karo ki main kal chhutti par rahunga"   (needs email_contacts.json)
 
 Sara drafts a subject and body with the AI brain, shows the draft, and sends it
@@ -25,6 +25,8 @@ import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
+
+from .cloud import desktop_only
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONTACTS_FILE = "email_contacts.json"
@@ -173,6 +175,7 @@ def confirm_email(text: str, *, lang: str = "en") -> tuple[bool, str]:
     return False, err
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def send(draft: Draft, attachments: tuple[tuple[str, bytes], ...] = ()) -> tuple[bool, str]:
     """Send ``draft``; ``attachments`` are (filename, data) pairs."""
     user = os.environ.get("SMTP_USER", "").strip()

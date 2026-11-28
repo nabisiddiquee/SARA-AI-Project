@@ -21,6 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .security import is_public_http_url
+
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/124 Safari/537.36 SaraOS/1.0")
 _TIMEOUT = 8
@@ -32,12 +34,28 @@ _PLATFORMS = {
 }
 
 
+class _PublicOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect hop, so a public link can't bounce the server
+    to an internal address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_public_http_url(newurl):
+            raise urllib.error.HTTPError(newurl, 403, "redirect to a non-public address", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_PublicOnlyRedirects)
+
+
 def _get(url: str, accept: str = "text/html") -> tuple[int, str]:
+    # Links come straight from what the user typed: never fetch internal hosts.
+    if not is_public_http_url(url):
+        return 0, ""
     req = urllib.request.Request(url, headers={
         "User-Agent": _UA, "Accept": accept, "Accept-Language": "en-IN,en;q=0.9",
     })
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as r:
+        with _OPENER.open(req, timeout=_TIMEOUT) as r:
             return r.status, r.read(600_000).decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         return e.code, ""

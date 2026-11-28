@@ -25,8 +25,8 @@ def test_rain_advances_downward():
     before = list(rain.heads)
     rain.advance()
     # Every column moves down by its (positive) speed.
-    assert all(a >= b for a, b in zip(rain.heads, before))
-    assert any(a > b for a, b in zip(rain.heads, before))
+    assert all(a >= b for a, b in zip(rain.heads, before, strict=True))
+    assert any(a > b for a, b in zip(rain.heads, before, strict=True))
 
 
 def test_rain_recycles_offscreen_columns():
@@ -38,7 +38,7 @@ def test_rain_recycles_offscreen_columns():
     for _ in range(200):
         before = list(rain.heads)
         rain.advance()
-        if any(a < b for a, b in zip(rain.heads, before)):
+        if any(a < b for a, b in zip(rain.heads, before, strict=True)):
             respawned = True
             break
     assert respawned

@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+from .cloud import desktop_only
+
 _HOME = Path.home()
 
 
@@ -116,6 +118,7 @@ def parse_create(text: str, keywords) -> tuple[str | None, str]:
     return location, name
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def create_entry(name: str, location: str | None, *, is_file: bool = False,
                  lang: str = "en") -> tuple[bool, str]:
     """Create a folder (or file) called ``name`` inside ``location``."""
@@ -141,6 +144,7 @@ def create_entry(name: str, location: str | None, *, is_file: bool = False,
     return True, f"Created {kind}: {target}"
 
 
+@desktop_only((False, "This only works when Sara runs on your own computer."))
 def list_dir(text: str, *, lang: str = "en", limit: int = 40) -> tuple[bool, str]:
     """List the folders and files at a location named in ``text``."""
     location, _ = resolve_location(text)

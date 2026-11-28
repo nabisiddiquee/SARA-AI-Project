@@ -25,8 +25,9 @@ def build_parser() -> argparse.ArgumentParser:
     listen.add_argument("--seconds", type=float, default=4.0, help="How long to listen")
 
     serve = sub.add_parser("serve", help="Run a local web server")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=1309)
+    serve.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    # Cloud hosts (Render, Railway, Fly...) pass the port to listen on in $PORT.
+    serve.add_argument("--port", type=int, default=_env_port())
     serve.add_argument(
         "--lan",
         action="store_true",
@@ -59,6 +60,13 @@ def _lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def _env_port(default: int = 1309) -> int:
+    try:
+        return int(os.environ.get("PORT", "") or default)
+    except ValueError:
+        return default
 
 
 def _open_browser(host: str, port: int) -> None:
@@ -148,7 +156,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
-        host = "0.0.0.0" if args.lan else args.host
+        from .cloud import is_cloud
+
+        cloud_mode = is_cloud()
+        host = "0.0.0.0" if (args.lan or cloud_mode) else args.host
         # Lets the dashboard's 📱 Phone window know the phone can reach it.
         os.environ["SARA_LAN"] = "1" if host == "0.0.0.0" else "0"
         local_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
@@ -171,14 +182,20 @@ def main(argv: list[str] | None = None) -> int:
             )
             print("  Tip: both devices must be on the same Wi-Fi; allow Python "
                   "through the firewall if Windows asks.")
+        print(f"  Mode          : {'CLOUD' if cloud_mode else 'LOCAL'}")
         print(f"  PIN lock      : {'ON' if pin_on else 'OFF'}")
         if host == "0.0.0.0" and not pin_on:
             print("  WARNING: --lan exposes Sara to your whole network with no PIN.")
             print("           Set SARA_PIN in your .env to require a login (e.g. SARA_PIN=1234).")
 
-        threading.Thread(target=_open_browser, args=(local_host, args.port), daemon=True).start()
+        if not cloud_mode:   # no browser to open on a server
+            threading.Thread(target=_open_browser, args=(local_host, args.port), daemon=True).start()
         threading.Thread(target=_prewarm_tts, daemon=True).start()  # warm neural TTS
-        uvicorn.run("my_python_project.server:app", host=host, port=args.port, reload=False)
+        uvicorn.run(
+            "my_python_project.server:app", host=host, port=args.port, reload=False,
+            # Behind a cloud proxy, trust X-Forwarded-Proto so URLs/cookies are https.
+            proxy_headers=cloud_mode, forwarded_allow_ips="*" if cloud_mode else None,
+        )
         return 0
 
     parser.error("Unknown command")
