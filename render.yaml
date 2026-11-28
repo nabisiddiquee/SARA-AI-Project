@@ -23,7 +23,7 @@ services:
       - key: SARA_SECRET_KEY
         generateValue: true
       # --- Secrets: entered in the Render dashboard (sync: false = never in git) ---
-      # REQUIRED. At least 8 characters; without it the app serves only /health.
+      # REQUIRED. At least 6 characters; without it the app serves only /health.
       - key: SARA_PIN
         sync: false
       # Sara's AI brain. Without it chat falls back to built-in replies.
