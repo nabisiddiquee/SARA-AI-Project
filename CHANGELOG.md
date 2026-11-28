@@ -7,6 +7,39 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-11-28
 
+### 10:05 PM: Mobile layout fix, Google Maps support, OSM 403 fix
+- **Fixed: map tiles returned 403.** The site sent `Referrer-Policy:
+  same-origin`, so the browser sent **no Referer** to OpenStreetMap, which its
+  tile servers reject. It's now `strict-origin-when-cross-origin`, which sends
+  only the site's origin. A Google key restricted to this site needs that too.
+- **Fixed: phone view was broken.** The header toolbar was a 780px-wide row
+  inside a box that clips overflow, so on phones the Maps, Notebook,
+  Calculator, theme and online buttons were cut off and unreachable.
+  - **New:** phone/tablet header with SARA logo, ONLINE, ⚙️ Settings and ☰ Menu.
+  - **New:** slide-out menu with Chat, Maps, Weather, News, Stocks, Skills,
+    Quran, Radio, Notebook and Calculator, plus a Settings section holding the
+    original toolbar (with text labels) and the language/camera choices.
+  - **New:** phone order is compact SARA animation → command bar → widgets.
+    It uses `100dvh`, safe-area insets, 44px+ touch targets and 16px inputs
+    (so iOS doesn't zoom in) and never scrolls sideways.
+  - **Fixed:** log buttons cut off at 768/1024px and on desktop Safari; the
+    location HUD overflowed at 320px; the cloud notice covered the menu and
+    content.
+  - **Desktop unchanged:** 29 of 29 measured elements are identical at 1440px.
+- **New: Google Maps JavaScript API** when `GOOGLE_MAPS_API_KEY` is set:
+  road / satellite / terrain / hybrid views, markers, routes, zoom and
+  fullscreen. It falls back to OpenStreetMap automatically if the key is
+  invalid, restricted or billing is off, and the panel says so.
+  - The key goes only to logged-in pages, must look like a real key, and is
+    never in HTML, logs or git. The map loads only when opened.
+    `SARA_GOOGLE_MAPS_DAILY_LIMIT` (default 300 loads/day) caps cost.
+  - Google Routes and Places APIs are **not** enabled; they need approval.
+- **New: phone map** opens fullscreen on "Mujhe Noida se Patna jana hai". In
+  landscape the controls sit left and the map right, with the buttons always
+  visible. The route re-fits after rotation.
+- **Tests:** 443 unit tests plus 48 Playwright browser tests on Chromium and
+  WebKit (Safari engine) at 320–1440px, portrait and landscape.
+
 ### 7:22 PM: Smart Maps & Navigation (`d90e38c`)
 - **New:** 🗺️ Maps button in the dashboard header, with an interactive map
   (Leaflet + OpenStreetMap). It supports zoom, pan and fullscreen.

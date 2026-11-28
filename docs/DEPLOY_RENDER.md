@@ -106,6 +106,9 @@ git-ignored `.env` (see `.env.example`).
 | `ORS_API_KEY` | none | OpenRouteService key (free tier) when `SARA_ROUTING_PROVIDER=ors`. Stays on the server |
 | `SARA_GEOCODER_COUNTRIES` | none | Bias place search to countries, e.g. `in` |
 | `SARA_MAP_TILE_URL` / `SARA_MAP_TILE_ATTRIBUTION` | OpenStreetMap | Another compliant HTTPS tile provider. Both must be set |
+| `GOOGLE_MAPS_API_KEY` | none | Browser key for the Google Maps JavaScript API. Restrict it to this site (see "Google Maps setup") |
+| `SARA_GOOGLE_MAPS_DAILY_LIMIT` | `300` | Maximum Google map loads per UTC day, then OpenStreetMap. `0` turns Google off |
+| `GOOGLE_MAPS_MAP_ID` | none | Optional Google Cloud Map ID for custom map styling |
 
 ## 4. Security model
 
@@ -200,9 +203,13 @@ Open the 🗺️ button in the header, or say a command such as "Mujhe Noida se
 Patna jana hai", "Nearby hospital dikhao", "Main abhi kahan hoon", "Start
 navigation" or "Close map". Hindi, English and Hinglish all work.
 
-- **Map:** Leaflet 1.9.4, vendored in `src/my_python_project/static/leaflet` and
-  checked against cdnjs's SRI hash. The dashboard loads no third-party
-  script. Tiles come from OpenStreetMap with attribution.
+- **Map:** with `GOOGLE_MAPS_API_KEY` set, the **Google Maps JavaScript API**
+  (road, satellite, terrain and hybrid views, zoom controls, touch gestures).
+  Without a key, or if Google rejects it, Leaflet 1.9.4 with OpenStreetMap
+  tiles takes over automatically. Leaflet is vendored in
+  `src/my_python_project/static/leaflet` and checked against cdnjs's SRI hash.
+  The panel says "OSM (Google Maps failed)" when that fallback happens, so a
+  key or billing problem doesn't go unnoticed.
 - **Routes:** places are looked up with OpenStreetMap Nominatim (at most one
   request per second, cached). Driving, walking and cycling routes come from
   the configured provider, by default the free FOSSGIS OSRM servers. Distance
@@ -225,6 +232,45 @@ navigation" or "Close map". Hindi, English and Hinglish all work.
   are free for light personal use with attribution, and forbid bulk or heavy
   use. If Sara gets heavy traffic, switch to `ors` with your own free key, or
   run your own OSRM server. Paid providers are never enabled automatically.
+
+### Google Maps setup
+
+1. In Google Cloud Console, open **APIs & Services → Library** and enable only
+   **Maps JavaScript API**.
+2. Open **Credentials** and edit your API key:
+   - **Application restrictions → Websites:**
+     `https://sara-ai-gr4x.onrender.com/*` (add `http://localhost:1309/*` too
+     if you use it locally).
+   - **API restrictions → Restrict key → Maps JavaScript API** only.
+3. Cost guards in Google Cloud: under **Maps JavaScript API → Quotas**, set a
+   daily cap on map loads. Under **Billing → Budgets & alerts**, add a small
+   budget with email alerts.
+4. In Render, go to the service → **Environment** and add
+   `GOOGLE_MAPS_API_KEY`, then click **Save, rebuild, and deploy**. The startup
+   log shows `GOOGLE_MAPS_KEY_PRESENT=true` and
+   `GOOGLE_MAPS_KEY_FORMAT_VALID=true`. It never prints the key itself.
+
+How SARA keeps Google usage and cost low:
+
+- The key is sent only to logged-in pages, inside `/maps/config`. It's never
+  embedded in HTML or committed to git. A browser key is visible to the logged-in
+  browser by design, which is why the restrictions in step 2 matter.
+- The map script loads only when the Maps window is first opened, once per page.
+  There's no background polling.
+- `SARA_GOOGLE_MAPS_DAILY_LIMIT` (default `300`) caps how many Google map loads
+  the server hands out per UTC day. Beyond that, the map switches to
+  OpenStreetMap until midnight UTC. Set it to `0` to turn Google off.
+- Routes and distances still come from the free OSRM provider. Nearby places
+  open in the Google Maps app or website through free Maps URLs links.
+- **Not enabled (they need your approval because they're billed separately):**
+  Google **Routes API** (Google-computed routes and live-traffic ETAs) and
+  **Places API** (nearby results drawn on SARA's map). Check Google's current
+  Maps Platform pricing before enabling either.
+
+The page sends `Referrer-Policy: strict-origin-when-cross-origin`, so cross-site
+requests carry only the site's origin. OpenStreetMap's tile servers require
+that (without it they return 403), and Google checks it against the key's
+website restriction.
 
 ## 7. Test the cloud build locally
 
@@ -250,6 +296,14 @@ Run the test suite, which includes the cloud, auth and rate-limit tests:
 pip install -e ".[web,ai,neural,time,dev]" httpx
 pytest -q
 ruff check src tests
+```
+
+Real-browser tests (Playwright, on Chromium and WebKit) for the phone and
+tablet layouts and the Maps window. They're opt-in:
+
+```bash
+pip install playwright && python -m playwright install webkit
+SARA_E2E=1 pytest tests/e2e -q
 ```
 
 ## 8. Free-tier limits

@@ -38,3 +38,8 @@ services:
       #   value: "300"
       # - key: SARA_CITY               # default city for weather
       #   value: Darbhanga
+      # --- Optional: Google Maps JavaScript API (see docs/DEPLOY_RENDER.md) ---
+      # - key: GOOGLE_MAPS_API_KEY     # browser key restricted to this site; set in the dashboard
+      #   sync: false
+      # - key: SARA_GOOGLE_MAPS_DAILY_LIMIT   # Google map loads per UTC day (0 = off)
+      #   value: "300"

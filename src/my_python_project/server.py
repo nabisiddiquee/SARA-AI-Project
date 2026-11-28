@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -87,7 +88,7 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
     return f"""
 <!doctype html>
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SARA_OS // LOCKED</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
@@ -170,6 +171,24 @@ def _coords(lat, lon) -> tuple[float, float] | None:
     if la != la or lo != lo or not (-90 <= la <= 90 and -180 <= lo <= 180):   # NaN / range
         return None
     return la, lo
+
+
+_GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z_-]{35}")
+_MAP_ID_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
+
+
+def _google_maps_key() -> str:
+    """The browser key for the Google Maps JavaScript API, if configured and
+    well-formed. Restrict it in Google Cloud to this site's address and to the
+    Maps JavaScript API only; it is visible to the logged-in browser by design."""
+    key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    return key if _GOOGLE_KEY_RE.fullmatch(key) else ""
+
+
+def _google_map_id() -> str | None:
+    """Optional Map ID (Google Cloud map styling); None when not set/invalid."""
+    mid = os.environ.get("GOOGLE_MAPS_MAP_ID", "").strip()
+    return mid if _MAP_ID_RE.fullmatch(mid) else None
 
 
 _DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -257,6 +276,14 @@ def create_app() -> FastAPI:
         dotenv_files=dotenv_files or [],
     ):
         print(f"[sara] {line}", flush=True)
+    _gkey_raw = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
+    print(f"[sara] GOOGLE_MAPS_KEY_PRESENT={'true' if _gkey_raw else 'false'}", flush=True)
+    if _gkey_raw:
+        print(f"[sara] GOOGLE_MAPS_KEY_FORMAT_VALID={'true' if _google_maps_key() else 'false'}", flush=True)
+    # Cost guard: at most this many Google map loads per UTC day; 0 turns
+    # Google off entirely (OpenStreetMap is used instead).
+    google_daily_limit = max(0, security.env_int("SARA_GOOGLE_MAPS_DAILY_LIMIT", 300))
+    maps_load_budget = security.DailyBudget(google_daily_limit)
     auth_token = security.session_token(pin, security.server_secret()) if pin else ""
     _cookie = "sara_auth"
     # Reachable without logging in.
@@ -497,10 +524,21 @@ def create_app() -> FastAPI:
         nearby = [{"category": k, "label": _nav.category_label(k, hi=False),
                    "label_hi": _nav.category_label(k, hi=True), "google_url": _nav.nearby_url(k)}
                   for k in _nav.CATEGORIES]
-        return {"ok": True, **tiles, "provider": provider.name,
-                "routed_modes": list(provider.modes),
-                "modes": list(_nav.MODES), "center": [22.5, 79.0], "zoom": 5,
-                "nearby": [n for n in nearby if _nav.is_valid_maps_url(n["google_url"])]}
+        out = {"ok": True, **tiles, "provider": provider.name,
+               "routed_modes": list(provider.modes),
+               "modes": list(_nav.MODES), "center": [22.5, 79.0], "zoom": 5,
+               "nearby": [n for n in nearby if _nav.is_valid_maps_url(n["google_url"])],
+               "engine": "osm", "google_maps_key": None, "google_map_id": None}
+        # Google Maps JavaScript API: the browser key goes only to logged-in
+        # pages (this route is behind the PIN), only if it looks like a real
+        # key, and only within a daily map-load budget (cost guard). The page
+        # fetches this once and loads the map only when the user opens it.
+        key = _google_maps_key()
+        if key and google_daily_limit > 0 and maps_load_budget.take():
+            out.update(engine="google", google_maps_key=key, google_map_id=_google_map_id())
+        elif key:
+            out["engine_note"] = "google_daily_limit"
+        return out
 
     @app.post("/maps/route")
     async def maps_route(request: Request):
@@ -854,7 +892,7 @@ def create_app() -> FastAPI:
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>SARA_TERMINAL_OS</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2250%22 fill=%22%2310b981%22/><text x=%2250%22 y=%2250%22 font-family=%22monospace%22 font-size=%2250%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22 fill=%22%23050b14%22>S</text></svg>">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@700&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
@@ -3856,6 +3894,184 @@ def create_app() -> FastAPI:
       @media (max-width: 1280px) {
         .main-area { grid-template-columns: 1fr 320px; }
       }
+
+      /* ===================================================================== */
+      /* Responsive layer. Desktop (> 1280px) is untouched: every rule below   */
+      /* is inside a max-width query, and the mobile-only elements are hidden  */
+      /* on larger screens.                                                    */
+      /* ===================================================================== */
+      .m-only, .m-nav, .m-nav-backdrop { display: none; }
+
+      /* Grid items default to min-width:auto, so one wide child pushed the
+         right column off-screen (clipped) on tablets. */
+      /* "1fr" can't shrink below its content (Safari clipped the log
+         buttons even on desktop); minmax(0, 1fr) can. Identical wherever
+         the content fits. */
+      .log-split { grid-template-columns: minmax(0, 1fr); }
+      .log-part, .log-head { min-width: 0; }
+      @media (max-width: 1280px) {
+        .dashboard > *, .main-area > *, .top-view > * { min-width: 0; }
+        .log-head { flex-wrap: wrap; }
+      }
+
+      /* --- Tablet & phone header: logo · status · settings · menu ------- */
+      @media (max-width: 900px) {
+        .header {
+          display: grid !important;
+          grid-template-columns: minmax(0, 1fr) auto auto auto;
+          align-items: center; gap: 8px;
+          padding: 8px 10px 8px 12px !important;
+          padding-top: max(8px, env(safe-area-inset-top)) !important;
+          min-height: 60px;
+          backdrop-filter: none; -webkit-backdrop-filter: none;
+        }
+        .header > div:last-child { display: contents !important; }
+        .header .header-actions { display: none; }
+        .header-title { min-width: 0; font-size: 17px !important; letter-spacing: 2px !important; gap: 10px !important; }
+        .header-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .header-title svg { flex: 0 0 auto; }
+        .header .status-indicator { height: 30px; padding: 0 10px; }
+        .m-only { display: inline-flex; }
+        .m-hbtn {
+          align-items: center; justify-content: center;
+          width: 44px; height: 44px; flex: 0 0 44px;
+          border-radius: 12px; border: 1px solid var(--ui-line, rgba(148,163,184,.25));
+          background: var(--ui-surface-2, rgba(15,23,42,.6)); color: var(--text-primary);
+          font-size: 20px; line-height: 1; cursor: pointer;
+          -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        }
+        .m-hbtn:active { transform: scale(0.96); }
+
+        /* Slide-out menu */
+        .m-nav-backdrop:not([hidden]) {
+          display: block; position: fixed; inset: 0; z-index: 100000;   /* above the cloud notice */
+          background: rgba(2, 6, 15, 0.6); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+        }
+        .m-nav:not([hidden]) {
+          display: flex; flex-direction: column;
+          position: fixed; top: 0; right: 0; bottom: 0; z-index: 100001;
+          width: min(340px, 88vw); height: 100vh; height: 100dvh;
+          padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 14px;
+          background: var(--panel-bg, #0b1220); border-left: 1px solid var(--ui-line, rgba(148,163,184,.25));
+          box-shadow: -20px 0 50px rgba(0, 0, 0, 0.5);
+          overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+          animation: mNavIn .22s ease-out;
+        }
+        @keyframes mNavIn { from { transform: translateX(100%); } to { transform: none; } }
+        .m-nav-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+        .m-nav-head b { font-size: 13px; letter-spacing: 2px; color: var(--text-secondary); }
+        .m-nav-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .m-nav-list button {
+          display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 12px;
+          border-radius: 12px; border: 1px solid var(--ui-line, rgba(148,163,184,.25));
+          background: var(--ui-surface-2, rgba(15,23,42,.6)); color: var(--text-primary);
+          font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+          -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        }
+        .m-nav-list button span:first-child { font-size: 20px; }
+        .m-nav-list button:active { border-color: var(--neon-green); }
+        .m-nav-sec { margin-top: 16px; }
+        .m-nav-sec h5 { font-size: 11px; letter-spacing: 2px; color: var(--text-secondary); margin: 0 0 8px; }
+        .m-nav .header-actions {
+          display: flex !important; flex-wrap: wrap; gap: 6px; padding: 6px;
+          border-radius: 12px; border: 1px solid var(--ui-line, rgba(148,163,184,.25));
+        }
+        .m-nav .header-actions { display: grid !important; grid-template-columns: 1fr 1fr; }
+        .m-nav .header-actions .btn {
+          display: flex !important; align-items: center; justify-content: flex-start; gap: 8px;
+          min-height: 48px; height: auto !important; padding: 6px 10px !important; font-size: 16px;
+          text-align: left; white-space: normal;
+        }
+        .m-nav .header-actions .btn[data-mlabel]::after {
+          content: attr(data-mlabel); font-size: 12px; letter-spacing: 0.5px; color: var(--text-secondary);
+        }
+        .m-nav .header-actions #autoMicToggle { grid-column: 1 / -1; justify-content: center; }
+        .m-nav .control-group { margin-bottom: 12px; }
+        html.m-nav-open, html.m-nav-open body { overflow: hidden !important; }
+      }
+
+      /* --- Phones ------------------------------------------------------- */
+      @media (max-width: 767px) {
+        html, body { overflow-x: hidden; }
+        .dashboard {
+          display: grid; grid-template-columns: minmax(0, 1fr) !important;
+          gap: 12px !important; height: auto !important; min-height: 100vh; min-height: 100dvh;
+          padding: 10px !important;
+          padding-left: max(10px, env(safe-area-inset-left)) !important;
+          padding-right: max(10px, env(safe-area-inset-right)) !important;
+          padding-bottom: max(16px, env(safe-area-inset-bottom)) !important;
+        }
+        /* Order: header, compact SARA view, command bar, widgets. */
+        .main-area { display: contents !important; }
+        .header { order: 0; position: sticky; top: 0; z-index: 50; }
+        .feed-panel { order: 1; }
+        .controls-area { order: 2; }
+        .top-view { order: 3; }
+        .glass-panel { padding: 14px !important; }
+        .feed-panel .video-wrap { min-height: 0 !important; height: min(56vw, 300px); flex: 0 0 auto; }
+        /* Date / location HUD over the SARA animation: keep it inside the box. */
+        .globe-info { left: 8px !important; right: auto; top: 44px !important; max-width: calc(100% - 16px); }
+        .globe-info .gi-row { flex-wrap: wrap; min-width: 0; }
+        .feed-panel > div:first-child { flex-wrap: wrap; gap: 8px; }
+        .controls-area .panel-title { margin-bottom: 10px; }
+        /* iOS zooms into inputs below 16px; keep forms steady. */
+        input, select, textarea { font-size: 16px !important; }
+        .row-actions .btn, #runBtn, #voiceBtn, #aiBtn { min-height: 48px; }
+        .news-tabs button, .news-refresh, .log-btn { min-height: 40px; min-width: 44px; }
+        pre, #aiBrain, #logs { overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap; }
+        #aiBrain { max-height: 60vh; overflow-y: auto; }
+        .top-view .glass-panel { min-height: 220px; }
+        /* Transient banners stay clear of the header and controls. */
+        .welcome-toast { max-width: calc(100vw - 24px) !important; }
+        .welcome-toast.show { top: calc(env(safe-area-inset-top) + 72px) !important; }
+        #saraCloudNote {
+          left: 10px !important; right: 10px !important; transform: none !important;
+          max-width: none !important; bottom: max(10px, env(safe-area-inset-bottom)) !important;
+          font-size: 12px !important;
+        }
+        /* Tool windows: full width, inside the screen, scroll if tall. */
+        .tool-win:not(.maps-win) {
+          left: 8px !important; right: 8px !important; width: auto !important; max-width: none !important;
+          top: max(8px, env(safe-area-inset-top)) !important;
+          max-height: calc(100dvh - 16px); overflow-y: auto;
+        }
+        .tw-x { min-width: 44px; min-height: 44px; font-size: 22px; }
+        .scanline-overlay { display: none; }
+      }
+
+      /* --- Maps window on phones: bigger touch controls ------------------- */
+      @media (max-width: 700px) {
+        .mp-chip { height: 44px; padding: 0 14px; font-size: 14px; }
+        .mp-icon { min-width: 44px; height: 44px; }
+        .mp-field input { height: 44px; }
+        .maps-win .leaflet-touch .leaflet-bar a { width: 40px; height: 40px; line-height: 40px; font-size: 20px; }
+      }
+      /* Phone in landscape: controls on the left, map on the right. */
+      @media (max-height: 500px) and (orientation: landscape) and (max-width: 1000px) {
+        .maps-win {
+          inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important;
+          border-radius: 0; display: grid !important;
+          grid-template-columns: minmax(250px, 42%) minmax(0, 1fr);
+          grid-template-rows: auto auto auto minmax(0, 1fr);
+        }
+        .maps-win .tw-head { grid-column: 1 / -1; padding-top: 6px; padding-bottom: 6px; }
+        .maps-win .mp-form { grid-column: 1; grid-template-columns: minmax(0, 1fr) auto; padding-left: max(12px, env(safe-area-inset-left)); }
+        .maps-win .mp-form .mp-go { grid-row: 1 / 3; grid-column: 2; height: auto; }
+        .maps-win .mp-row { grid-column: 1; padding-left: max(12px, env(safe-area-inset-left)); }
+        .maps-win .mp-info { grid-column: 1; grid-row: 4; max-height: none; min-height: 0; }
+        .maps-win .mp-body { grid-column: 2; grid-row: 2 / 5; min-height: 0; }
+        .maps-win .mp-field input, .maps-win .mp-chip { height: 40px; }
+        .maps-win .mp-info { overflow-y: auto; padding-bottom: 0; }
+        .maps-win .mp-note { font-size: 10px; }
+        /* Keep the three actions visible at the bottom of the panel. */
+        .maps-win .mp-actions {
+          position: sticky; bottom: 0; margin: 6px -12px 0; padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+          background: rgba(8, 13, 26, 0.98); border-top: 1px solid rgba(148, 163, 184, 0.14); flex-wrap: nowrap; gap: 6px;
+        }
+        .maps-win .mp-actions button { min-height: 44px; flex: 1 1 0; font-size: 11.5px; padding: 0 4px; }
+        .maps-win .mp-routes { margin: 6px 0; } .maps-win .mp-route { padding: 6px 10px; }
+      }
+      .mp-canvas { position: absolute; inset: 0; }
     </style>
   </head>
   <body>
@@ -4064,6 +4280,33 @@ def create_app() -> FastAPI:
       <span class="qr-mini-bar" id="quranMiniBar"></span>
     </div>
 
+    <!-- Phone / tablet menu (hidden on desktop). The header toolbar and the
+         language / camera settings are moved in here on small screens. -->
+    <div class="m-nav-backdrop" id="mNavBackdrop" hidden></div>
+    <nav class="m-nav" id="mNav" hidden aria-label="Main menu" tabindex="-1">
+      <div class="m-nav-head">
+        <b>MENU</b>
+        <button type="button" class="m-hbtn" id="mNavClose" aria-label="Close menu">×</button>
+      </div>
+      <div class="m-nav-list">
+        <button type="button" data-nav="chat"><span>💬</span><span>Chat</span></button>
+        <button type="button" data-nav="maps"><span>🗺️</span><span>Maps</span></button>
+        <button type="button" data-nav="weather"><span>🌤️</span><span>Weather</span></button>
+        <button type="button" data-nav="news"><span>📰</span><span>News</span></button>
+        <button type="button" data-nav="stocks"><span>📈</span><span>Stocks</span></button>
+        <button type="button" data-nav="skills"><span>⚡</span><span>Skills</span></button>
+        <button type="button" data-nav="quran"><span>📖</span><span>Quran</span></button>
+        <button type="button" data-nav="radio"><span>📻</span><span>Radio</span></button>
+        <button type="button" data-nav="notes"><span>📒</span><span>Notebook</span></button>
+        <button type="button" data-nav="calc"><span>🧮</span><span>Calculator</span></button>
+      </div>
+      <div class="m-nav-sec" id="mNavSettings">
+        <h5>⚙️ SETTINGS</h5>
+        <div id="mSettingsSlot"></div>
+        <div id="mPrefsSlot" style="margin-top: 12px;"></div>
+      </div>
+    </nav>
+
     <!-- Smart Maps & Navigation window. -->
     <section class="tool-win maps-win" id="mapsWin" hidden aria-label="Maps and navigation" tabindex="-1">
       <header class="tw-head">
@@ -4220,6 +4463,8 @@ def create_app() -> FastAPI:
             <span class="dot" id="connDot"></span>
             <span id="connStatus">ONLINE</span>
           </div>
+          <button type="button" class="m-only m-hbtn" id="mSettingsBtn" title="Settings" aria-label="Settings">⚙️</button>
+          <button type="button" class="m-only m-hbtn" id="mMenuBtn" title="Menu" aria-label="Open menu" aria-expanded="false" aria-controls="mNav">☰</button>
         </div>
       </div>
 
@@ -8914,7 +9159,7 @@ def create_app() -> FastAPI:
       toolWin.z = 1060;
 
       // --- Smart Maps & Navigation ------------------------------------------------
-      // Leaflet map (vendored, loaded on first open) + routes from the server's
+      // Google Maps (or vendored Leaflet + OSM), loaded on first open, + routes from the server's
       // routing provider + Google Maps links for navigation. The browser's
       // position is asked for only when needed, kept in memory only, and sent
       // to the server solely as part of a route request.
@@ -8928,7 +9173,8 @@ def create_app() -> FastAPI:
         const MODE_TXT = { driving: "🚗 Driving", walking: "🚶 Walking", bicycling: "🚲 Cycling", transit: "🚆 Public transport" };
         const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-        let mode = "driving", map = null, layers = null, cfg = null, leafletP = null;
+        let mode = "driving", cfg = null, leafletP = null, googleP = null, eng = null, engineP = null;
+        let googleBlocked = false;   // Google failed once: stay on OpenStreetMap for this page
         let here = null;      // consented position [lat, lon]; memory only, cleared on close
         let last = null;      // last route result from /maps/route
         let selected = 0;
@@ -8971,24 +9217,143 @@ def create_app() -> FastAPI:
           return leafletP;
         }
 
+        // --- map engines: Google Maps JavaScript API when a key is configured,
+        // otherwise (or if Google fails: bad key, referrer, billing) Leaflet +
+        // OpenStreetMap. Both expose the same small interface.
+        function loadGoogle(key) {
+          if (window.google && window.google.maps && window.google.maps.importLibrary) return Promise.resolve();
+          if (googleP) return googleP;
+          googleP = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("timeout")), 15000);
+            window.__saraGmapsReady = () => { clearTimeout(timer); resolve(); };
+            const s = document.createElement("script");
+            s.async = true;
+            s.src = "https://maps.googleapis.com/maps/api/js?" + new URLSearchParams({
+              key, v: "weekly", loading: "async", callback: "__saraGmapsReady", language: "en", region: "IN",
+            }).toString();
+            s.onerror = () => { clearTimeout(timer); reject(new Error("load")); };
+            document.head.append(s);
+          });
+          googleP.catch(() => { googleP = null; });
+          return googleP;
+        }
+        // Google calls this when the key is invalid, not allowed for this site,
+        // or billing / the Maps JavaScript API isn't enabled.
+        window.gm_authFailure = () => googleFailed("auth");
+
+        const GoogleEngine = {
+          name: "google",
+          async init(host) {
+            await loadGoogle(cfg.google_maps_key);
+            const { Map } = await google.maps.importLibrary("maps");
+            await google.maps.importLibrary("marker");
+            if (googleBlocked) throw new Error("auth");
+            const g = google.maps;
+            this.g = g; this.items = [];
+            this.map = new Map(host, Object.assign({
+              center: { lat: cfg.center[0], lng: cfg.center[1] }, zoom: cfg.zoom, mapTypeId: "roadmap",
+              mapTypeControl: true,
+              mapTypeControlOptions: { mapTypeIds: ["roadmap", "satellite", "terrain", "hybrid"], style: g.MapTypeControlStyle.DROPDOWN_MENU },
+              zoomControl: true, fullscreenControl: false, streetViewControl: false, clickableIcons: false,
+              gestureHandling: "greedy", keyboardShortcuts: true,
+            }, cfg.google_map_id ? { mapId: cfg.google_map_id } : {}));
+          },
+          clear() { (this.items || []).forEach(i => i.setMap(null)); this.items = []; },
+          marker(kind, p, label) {
+            const color = { src: "#10b981", dst: "#ef4444", here: "#3b82f6" }[kind] || "#22d3ee";
+            this.items.push(new this.g.Marker({
+              position: { lat: p[0], lng: p[1] }, map: this.map, title: label,
+              icon: { path: this.g.SymbolPath.CIRCLE, scale: 9, fillColor: color, fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 3 },
+            }));
+          },
+          line(pts, st, onClick) {
+            const opts = { path: pts.map(p => ({ lat: p[0], lng: p[1] })), map: this.map, strokeColor: st.color,
+                           strokeOpacity: st.dashed ? 0 : st.opacity, strokeWeight: st.weight, clickable: !!onClick, zIndex: st.z || 1 };
+            if (st.dashed) opts.icons = [{ icon: { path: "M 0,-1 0,1", strokeOpacity: st.opacity, strokeColor: st.color, scale: 3 }, offset: "0", repeat: "14px" }];
+            const l = new this.g.Polyline(opts);
+            if (onClick) l.addListener("click", onClick);
+            this.items.push(l);
+          },
+          fit(pts) { const b = new this.g.LatLngBounds(); pts.forEach(p => b.extend({ lat: p[0], lng: p[1] })); this.map.fitBounds(b, 40); },
+          view(p, z) { this.map.setCenter({ lat: p[0], lng: p[1] }); this.map.setZoom(z); },
+          resize() {},          // Google maps follow their container's size
+          destroy() { this.clear(); this.map = null; },
+        };
+
+        const LeafletEngine = {
+          name: "osm",
+          async init(host) {
+            await loadLeaflet();
+            this.map = L.map(host, { zoomControl: true, worldCopyJump: true, tap: true }).setView(cfg.center, cfg.zoom);
+            L.tileLayer(cfg.tile_url, { maxZoom: cfg.max_zoom || 19, attribution: cfg.tile_attribution }).addTo(this.map);
+            this.map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+            this.layers = L.layerGroup().addTo(this.map);
+          },
+          clear() { this.layers.clearLayers(); },
+          marker(kind, p, label) {
+            const icon = L.divIcon({ className: "", html: '<div class="mp-pin ' + kind + '"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+            L.marker(p, { icon, title: label, keyboard: false }).bindTooltip(label).addTo(this.layers);
+          },
+          line(pts, st, onClick) {
+            const l = L.polyline(pts, { color: st.color, weight: st.weight, opacity: st.opacity, dashArray: st.dashed ? "8 8" : null }).addTo(this.layers);
+            if (onClick) l.on("click", onClick);
+          },
+          fit(pts) { this.map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] }); },
+          view(p, z) { this.map.setView(p, z); },
+          resize() { if (this.map) this.map.invalidateSize(); },
+          destroy() { if (this.map) this.map.remove(); this.map = null; },
+        };
+
+        async function loadConfig() {
+          try { cfg = await (await fetch("/maps/config")).json(); } catch (e) { cfg = null; }
+          if (!cfg || !cfg.tile_url) {
+            cfg = { tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", max_zoom: 19, center: [22.5, 79], zoom: 5, nearby: [],
+                    tile_attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' };
+          }
+          renderNearby();
+        }
+
+        async function startEngine(E) {
+          const host = document.createElement("div");
+          host.className = "mp-canvas";
+          $("mpMap").replaceChildren(host);
+          await E.init(host);
+          eng = E;
+          win.dataset.engine = E.name;
+        }
+
+        // Called only when the map window is opened: no map is loaded (and no
+        // Google map load is billed) until the user actually needs it.
         async function ensureMap() {
-          try { await loadLeaflet(); } catch (e) { setStatus("Map load nahi hua · Map failed to load", "err"); return null; }
-          if (!cfg) {
-            try { cfg = await (await fetch("/maps/config")).json(); } catch (e) { cfg = null; }
-            if (!cfg || !cfg.tile_url) {
-              cfg = { tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", max_zoom: 19, center: [22.5, 79], zoom: 5, nearby: [],
-                      tile_attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' };
+          if (!cfg) await loadConfig();
+          if (eng && eng.map) { setTimeout(() => eng && eng.resize(), 80); return eng; }
+          if (engineP) return engineP;
+          engineP = (async () => {
+            if (cfg.google_maps_key && !googleBlocked) {
+              try { await startEngine(GoogleEngine); return eng; } catch (e) { googleFailed(e && e.message, true); }
             }
-            renderNearby();
+            try { await startEngine(LeafletEngine); } catch (e) { setStatus("Map load nahi hua · Map failed to load", "err"); eng = null; }
+            return eng;
+          })();
+          try { return await engineP; } finally { engineP = null; }
+        }
+
+        function googleFailed(reason, starting) {
+          if (googleBlocked) return;
+          googleBlocked = true;
+          setStatus("Google Maps load nahi hua (key/billing) · showing OpenStreetMap", "warn");
+          if (starting) return;                       // ensureMap falls back by itself
+          if (eng === GoogleEngine) {
+            try { eng.destroy(); } catch (e) {}
+            eng = null;
+            ensureMap().then(() => { if (last) { summarize(last); draw(last); } });
           }
-          if (!map) {
-            map = L.map("mpMap", { zoomControl: true, worldCopyJump: true }).setView(cfg.center, cfg.zoom);
-            L.tileLayer(cfg.tile_url, { maxZoom: cfg.max_zoom || 19, attribution: cfg.tile_attribution }).addTo(map);
-            map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-            layers = L.layerGroup().addTo(map);
-          }
-          setTimeout(() => map && map.invalidateSize(), 80);
-          return map;
+        }
+
+        function refit() {
+          if (!eng || win.hidden) return;
+          eng.resize();
+          if (last && (last.source || last.target)) draw(last);
         }
 
         function renderNearby() {
@@ -9011,10 +9376,6 @@ def create_app() -> FastAPI:
           });
         }
 
-        function pin(cls, latlng, label) {
-          const icon = L.divIcon({ className: "", html: '<div class="mp-pin ' + cls + '"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
-          return L.marker(latlng, { icon, title: label, keyboard: false }).bindTooltip(label);
-        }
 
         function fmtDist(m) {
           const km = m / 1000;
@@ -9072,26 +9433,26 @@ def create_app() -> FastAPI:
         }
 
         function draw(r) {
-          if (!map) return;
-          map.invalidateSize();          // the window may have just opened or resized
-          layers.clearLayers();
+          if (!eng) return;
+          eng.resize();                  // the window may have just opened or resized
+          eng.clear();
           const pts = [];
           const routes = (r && r.routes) || [];
           routes.forEach((rt, i) => {
             if (i === selected || !rt.geometry || !rt.geometry.length) return;
-            const alt = L.polyline(rt.geometry, { color: "#94a3b8", weight: 5, opacity: 0.7, dashArray: "8 8" }).addTo(layers);
-            alt.on("click", () => { selected = i; summarize(last); draw(last); });
+            eng.line(rt.geometry, { color: "#94a3b8", weight: 5, opacity: 0.8, dashed: true, z: 1 },
+                     () => { selected = i; summarize(last); draw(last); });
           });
           const main = routes[selected];
           if (main && main.geometry && main.geometry.length) {
-            L.polyline(main.geometry, { color: "#0891b2", weight: 9, opacity: 0.35 }).addTo(layers);
-            L.polyline(main.geometry, { color: "#22d3ee", weight: 5, opacity: 0.95 }).addTo(layers);
+            eng.line(main.geometry, { color: "#0891b2", weight: 9, opacity: 0.35, z: 2 });
+            eng.line(main.geometry, { color: "#22d3ee", weight: 5, opacity: 0.95, z: 3 });
             main.geometry.forEach(p => pts.push(p));
           }
-          if (r && r.source) { pin("src", [r.source.lat, r.source.lon], r.source.label).addTo(layers); pts.push([r.source.lat, r.source.lon]); }
-          if (r && r.target) { pin("dst", [r.target.lat, r.target.lon], r.target.label).addTo(layers); pts.push([r.target.lat, r.target.lon]); }
-          if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
-          else if (pts.length === 1) map.setView(pts[0], 12);
+          if (r && r.source) { eng.marker("src", [r.source.lat, r.source.lon], r.source.label); pts.push([r.source.lat, r.source.lon]); }
+          if (r && r.target) { eng.marker("dst", [r.target.lat, r.target.lon], r.target.label); pts.push([r.target.lat, r.target.lon]); }
+          if (pts.length > 1) eng.fit(pts);
+          else if (pts.length === 1) eng.view(pts[0], 12);
         }
 
         const STATUS_NOTE = {
@@ -9162,9 +9523,11 @@ def create_app() -> FastAPI:
           setLinks((r && r.google_url) || gmapsDir(fbOrigin, dest, mode, false),
                    (r && r.navigate_url) || gmapsDir(fbOrigin, dest, mode, true));
           summarize(r); draw(r);   // panel first: it changes the map's height
-          if (r && r.status === "ok") setStatus("✓ " + r.routes.length + " route" + (r.routes.length > 1 ? "s" : ""), "ok");
-          else if (r && r.ok) setStatus("Google Maps available", "");
-          else setStatus("Route nahi mila · No route", "warn");
+          // Keep a Google failure visible: the map silently showing OSM would hide a key/billing problem.
+          const gNote = googleBlocked && cfg && cfg.google_maps_key ? " · OSM (Google Maps failed)" : "";
+          if (r && r.status === "ok") setStatus("✓ " + r.routes.length + " route" + (r.routes.length > 1 ? "s" : "") + gNote, gNote ? "warn" : "ok");
+          else if (r && r.ok) setStatus("Google Maps available" + gNote, "");
+          else setStatus("Route nahi mila · No route" + gNote, "warn");
           return r;
         }
 
@@ -9172,10 +9535,10 @@ def create_app() -> FastAPI:
           tw.open();
           await ensureMap();
           const p = here || await locate();
-          if (!p || !map) return;
-          layers.clearLayers();
-          pin("here", p, "You are here").addTo(layers);
-          map.setView(p, 15);
+          if (!p || !eng) return;
+          eng.clear();
+          eng.marker("here", p, "You are here");
+          eng.view(p, 15);
           tripEl.textContent = "📍 You are here";
           routesEl.textContent = "";
           note("Your location is shown only in this browser and is not saved.", "");
@@ -9199,25 +9562,30 @@ def create_app() -> FastAPI:
         function enterFull() {
           win.classList.add("mp-full");
           if (win.requestFullscreen && !IS_MOBILE) win.requestFullscreen().catch(() => {});
-          setTimeout(() => map && map.invalidateSize(), 120);
+          setTimeout(refit, 150);
         }
         function exitFull() {
           win.classList.remove("mp-full");
           if (document.fullscreenElement === win && document.exitFullscreen) document.exitFullscreen().catch(() => {});
-          setTimeout(() => map && map.invalidateSize(), 120);
+          setTimeout(refit, 150);
         }
         $("mpFull").addEventListener("click", () => (win.classList.contains("mp-full") ? exitFull() : enterFull()));
         document.addEventListener("fullscreenchange", () => {
           if (!document.fullscreenElement) win.classList.remove("mp-full");
-          setTimeout(() => map && map.invalidateSize(), 120);
+          setTimeout(refit, 150);
         });
-        window.addEventListener("resize", () => { if (map && !win.hidden) map.invalidateSize(); });
+        // Phones rotate: resize the map and keep the route in view.
+        let refitTimer = null;
+        const scheduleRefit = () => { clearTimeout(refitTimer); refitTimer = setTimeout(refit, 200); };
+        window.addEventListener("resize", scheduleRefit);
+        window.addEventListener("orientationchange", scheduleRefit);
+        if (window.visualViewport) window.visualViewport.addEventListener("resize", scheduleRefit);
 
         $("mpForm").addEventListener("submit", (e) => { e.preventDefault(); route(); });
         $("mpLocate").addEventListener("click", async () => {
           fromEl.value = "";
           const p = await locate();
-          if (p && map) { layers.clearLayers(); pin("here", p, "You are here").addTo(layers); map.setView(p, 14); }
+          if (p && eng) { eng.clear(); eng.marker("here", p, "You are here"); eng.view(p, 14); }
           if (p) fromEl.placeholder = "📍 My location";
         });
         document.querySelectorAll("#mpModes [data-mode]").forEach(b => b.addEventListener("click", () => {
@@ -9272,6 +9640,98 @@ def create_app() -> FastAPI:
                  get isOpen() { return !win.hidden; } };
       })();
       window.mapsBox = mapsBox;
+      // --- Phone / tablet navigation menu ------------------------------------
+      // Existing controls are MOVED (not copied) into the menu so their event
+      // handlers keep working; they go back to the header on wider screens.
+      (() => {
+        const nav = document.getElementById("mNav"), backdrop = document.getElementById("mNavBackdrop");
+        const menuBtn = document.getElementById("mMenuBtn"), setBtn = document.getElementById("mSettingsBtn");
+        if (!nav || !menuBtn || !setBtn) return;
+        const mq = window.matchMedia("(max-width: 900px)");
+        const groupOf = (id) => { const el = document.getElementById(id); return el ? el.closest(".control-group") : null; };
+        const moves = [
+          [document.querySelector("#headerPanel .header-actions"), "mSettingsSlot"],
+          [groupOf("replyLangSelect"), "mPrefsSlot"],
+          [groupOf("langSelect"), "mPrefsSlot"],
+          [groupOf("cameraSelect"), "mPrefsSlot"],
+        ].filter(m => m[0]).map(([el, slot]) => {
+          const mark = document.createComment("menu-slot");
+          el.parentNode.insertBefore(mark, el);
+          return { el, mark, slot: document.getElementById(slot) };
+        });
+        let small = null;
+        function place() {
+          if (mq.matches === small) return;
+          small = mq.matches;
+          moves.forEach(m => {
+            if (small) m.slot.append(m.el);
+            else m.mark.parentNode.insertBefore(m.el, m.mark.nextSibling);
+          });
+          // Icon-only toolbar buttons get a text label inside the menu.
+          document.querySelectorAll(".header-actions .btn").forEach(b => {
+            if (b.id === "autoMicToggle" || b.id === "skillsBtn") return;
+            // (A tooltip script moves some titles into data-tip: "Theme: dark / light ...")
+            const label = (b.getAttribute("aria-label") || b.title || (b.dataset.tip || "").split(":")[0])
+              .split("·")[0].split("(")[0].trim();
+            if (small && label) b.dataset.mlabel = label; else delete b.dataset.mlabel;
+          });
+          if (!small) close();
+        }
+        function open(toSettings) {
+          nav.hidden = false; backdrop.hidden = false;
+          document.documentElement.classList.add("m-nav-open");
+          menuBtn.setAttribute("aria-expanded", "true");
+          if (toSettings) document.getElementById("mNavSettings").scrollIntoView({ block: "start" });
+          else nav.scrollTop = 0;
+          const first = toSettings ? nav.querySelector("#mNavSettings button, #mNavSettings select") : nav.querySelector(".m-nav-list button");
+          (first || nav).focus({ preventScroll: true });
+        }
+        function close() {
+          if (nav.hidden) return;
+          nav.hidden = true; backdrop.hidden = true;
+          document.documentElement.classList.remove("m-nav-open");
+          menuBtn.setAttribute("aria-expanded", "false");
+        }
+        menuBtn.addEventListener("click", () => (nav.hidden ? open(false) : close()));
+        setBtn.addEventListener("click", () => open(true));
+        backdrop.addEventListener("click", close);
+        document.getElementById("mNavClose").addEventListener("click", () => { close(); menuBtn.focus(); });
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !nav.hidden) { close(); menuBtn.focus(); } });
+
+        const cmd = () => document.getElementById("cmdInput");
+        const runCmd = (text) => {
+          const inp = cmd();
+          if (!inp) return;
+          inp.value = text;
+          if (typeof runCustomCommand === "function") runCustomCommand();
+        };
+        const tap = (id) => { const b = document.getElementById(id); if (b) b.click(); };
+        const ACTIONS = {
+          chat: () => { const inp = cmd(); if (!inp) return; inp.scrollIntoView({ block: "center", behavior: "smooth" }); setTimeout(() => inp.focus({ preventScroll: true }), 350); },
+          maps: () => { if (window.mapsBox) window.mapsBox.open(); },
+          weather: () => runCmd("aaj ka mausam kaisa hai"),
+          news: () => { const n = document.querySelector(".news-group"); if (n) n.scrollIntoView({ block: "start", behavior: "smooth" }); },
+          stocks: () => runCmd("nifty aur sensex ka bhav batao"),
+          skills: () => tap("skillsBtn"), quran: () => tap("quranBtn"), radio: () => tap("radioBtn"),
+          notes: () => tap("noteBtn"), calc: () => tap("calcBtn"),
+        };
+        nav.querySelectorAll("[data-nav]").forEach(b => b.addEventListener("click", () => {
+          close();
+          const act = ACTIONS[b.dataset.nav];
+          if (act) act();
+        }));
+        if (mq.addEventListener) mq.addEventListener("change", place); else mq.addListener(place);
+        place();
+        window.saraMenu = { open, close, get isOpen() { return !nav.hidden; } };
+      })();
+
+      // On phones the cloud notice hides itself after a short while.
+      // (The notice is added after this script, so wait for the page to finish.)
+      document.addEventListener("DOMContentLoaded", () => {
+        const n = document.getElementById("saraCloudNote");
+        if (n && window.matchMedia("(max-width: 767px)").matches) setTimeout(() => { if (n.isConnected) n.remove(); }, 12000);
+      });
+
 
       // --- Notebook: auto-save, date name by default, rename renames the file ----
       const notebook = (() => {

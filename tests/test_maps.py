@@ -468,3 +468,91 @@ def test_access_log_strips_query_strings():
     server._install_access_log_privacy()
     server._install_access_log_privacy()
     assert sum(isinstance(x, server._StripQueryFilter) for x in logging.getLogger("uvicorn.access").filters) == 1
+
+
+# --- Google Maps JavaScript API configuration -----------------------------------------
+
+TEST_GKEY = "AIza" + "UnitTestKeyNotARealKey_0123456789abc"[:35]
+
+
+def _cloud_client(monkeypatch, **env):
+    monkeypatch.setenv("SARA_MODE", "cloud")
+    monkeypatch.setenv("SARA_PIN", "k7m2qx")
+    monkeypatch.setenv("SARA_SECRET_KEY", "t")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    c = TestClient(server.create_app(), base_url="https://testserver")
+    return c
+
+
+def test_google_key_only_for_logged_in_users(monkeypatch):
+    c = _cloud_client(monkeypatch, GOOGLE_MAPS_API_KEY=TEST_GKEY)
+    r = c.get("/maps/config")
+    assert r.status_code == 401 and TEST_GKEY not in r.text
+    c.post("/login", data={"pin": "k7m2qx"})
+    d = c.get("/maps/config").json()
+    assert d["engine"] == "google" and d["google_maps_key"] == TEST_GKEY
+    assert TEST_GKEY not in c.get("/sara").text            # never embedded in the page
+
+
+@pytest.mark.parametrize("bad", ["", "not-a-key", "AIza-too-short", TEST_GKEY + "x", "Bearer " + TEST_GKEY])
+def test_malformed_google_key_falls_back_to_osm(monkeypatch, bad):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", bad)
+    monkeypatch.setenv("SARA_MODE", "local")
+    monkeypatch.setenv("SARA_PIN", "")
+    d = TestClient(server.create_app()).get("/maps/config").json()
+    assert d["engine"] == "osm" and d["google_maps_key"] is None
+    assert d["tile_url"].startswith("https://tile.openstreetmap.org/")
+
+
+def test_google_daily_load_budget(monkeypatch):
+    monkeypatch.setenv("SARA_MODE", "local")
+    monkeypatch.setenv("SARA_PIN", "")
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", TEST_GKEY)
+    monkeypatch.setenv("SARA_GOOGLE_MAPS_DAILY_LIMIT", "2")
+    c = TestClient(server.create_app())
+    engines = [c.get("/maps/config").json()["engine"] for _ in range(3)]
+    assert engines == ["google", "google", "osm"]
+    assert c.get("/maps/config").json()["engine_note"] == "google_daily_limit"
+
+
+def test_google_limit_zero_disables_google(monkeypatch):
+    monkeypatch.setenv("SARA_MODE", "local")
+    monkeypatch.setenv("SARA_PIN", "")
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", TEST_GKEY)
+    monkeypatch.setenv("SARA_GOOGLE_MAPS_DAILY_LIMIT", "0")
+    assert TestClient(server.create_app()).get("/maps/config").json()["engine"] == "osm"
+
+
+def test_google_map_id_validated(monkeypatch):
+    monkeypatch.setenv("SARA_MODE", "local")
+    monkeypatch.setenv("SARA_PIN", "")
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", TEST_GKEY)
+    monkeypatch.setenv("GOOGLE_MAPS_MAP_ID", "abc123DEF")
+    assert TestClient(server.create_app()).get("/maps/config").json()["google_map_id"] == "abc123DEF"
+    monkeypatch.setenv("GOOGLE_MAPS_MAP_ID", "<script>")
+    assert TestClient(server.create_app()).get("/maps/config").json()["google_map_id"] is None
+
+
+def test_startup_diagnostics_never_print_google_key(monkeypatch, capsys):
+    _cloud_client(monkeypatch, GOOGLE_MAPS_API_KEY=TEST_GKEY)
+    out = capsys.readouterr().out
+    assert "[sara] GOOGLE_MAPS_KEY_PRESENT=true" in out and "[sara] GOOGLE_MAPS_KEY_FORMAT_VALID=true" in out
+    assert TEST_GKEY not in out and "AIza" not in out
+
+
+def test_referrer_policy_sends_origin_for_tiles_and_key_restrictions(client):
+    h = client.get("/health").headers
+    assert h["referrer-policy"] == "strict-origin-when-cross-origin"
+    csp = h["content-security-policy"]
+    for d in ("object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"):
+        assert d in csp
+
+
+def test_dashboard_has_mobile_navigation(client):
+    html = client.get("/sara").text
+    for needle in ('id="mMenuBtn"', 'id="mSettingsBtn"', 'id="mNav"', 'data-nav="maps"', 'data-nav="weather"',
+                   'data-nav="news"', 'data-nav="stocks"', 'data-nav="chat"', "viewport-fit=cover",
+                   "100dvh", "env(safe-area-inset-bottom)", "window.gm_authFailure", "importLibrary"):
+        assert needle in html, needle
+    assert "maps.googleapis.com/maps/api/js?" in html and "loading: \"async\"" in html

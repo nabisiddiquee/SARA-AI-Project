@@ -211,7 +211,14 @@ def env_int(name: str, default: int) -> int:
 # Security headers added to every response.
 BASE_SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "same-origin",
+    # Cross-site requests carry only the origin (never paths or query
+    # strings). OpenStreetMap's tile servers reject requests with no Referer
+    # (HTTP 403), and a Google Maps key restricted to this site's address
+    # needs it too; "same-origin" sent none.
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    # Restrictions that don't limit what the dashboard loads: no plugins, no
+    # <base> hijacking, forms only post here, only this site may frame it.
+    "Content-Security-Policy": "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
     "X-Frame-Options": "SAMEORIGIN",
     # The dashboard itself uses the mic (voice), camera and location.
     "Permissions-Policy": "microphone=(self), camera=(self), geolocation=(self)",
