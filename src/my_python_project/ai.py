@@ -49,16 +49,30 @@ class AIResponse:
     text: str
 
 
-def _load_dotenv() -> None:
-    """Load KEY=VALUE pairs from a project ``.env`` file into the environment.
+# Render mounts "Secret Files" here at runtime (Docker services included).
+_RENDER_SECRET_DOTENV = Path("/etc/secrets/.env")
 
-    Looks for ``.env`` in the current working directory first, then the project
-    root. Real environment variables always win, so an exported key overrides
-    the file. This is a tiny parser so we don't need an extra dependency.
+
+def _load_dotenv() -> list[str]:
+    """Load KEY=VALUE pairs from ``.env`` files into the environment.
+
+    Looks in the current working directory, then the project root, then
+    Render's Secret Files mount (``/etc/secrets/.env``). Real environment
+    variables always win, and earlier files win over later ones, because a key
+    is only set if it isn't set yet. Returns the paths that were read (never
+    their contents). A tiny parser so we don't need an extra dependency.
     """
-    for candidate in (Path.cwd() / ".env", _PROJECT_ROOT / ".env"):
-        if not candidate.is_file():
+    loaded: list[str] = []
+    seen: set[Path] = set()
+    for candidate in (Path.cwd() / ".env", _PROJECT_ROOT / ".env", _RENDER_SECRET_DOTENV):
+        try:
+            resolved = candidate.resolve()
+        except OSError:
             continue
+        if resolved in seen or not candidate.is_file():
+            continue
+        seen.add(resolved)
+        loaded.append(str(candidate))
         try:
             for raw in candidate.read_text(encoding="utf-8").splitlines():
                 line = raw.strip()
@@ -66,11 +80,14 @@ def _load_dotenv() -> None:
                     continue
                 key, _, value = line.partition("=")
                 key = key.strip()
+                if key.startswith("export "):        # shell-style "export KEY=value"
+                    key = key[len("export "):].strip()
                 value = value.strip().strip('"').strip("'")
                 if key and key not in os.environ:
                     os.environ[key] = value
         except OSError:
             continue
+    return loaded
 
 
 def _empty_reply(lang: str) -> str:

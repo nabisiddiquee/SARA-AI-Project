@@ -451,38 +451,130 @@ def test_profile_lookup_never_fetches_internal_hosts(monkeypatch):
 # --- PIN startup diagnostics & environment loading ---------------------------------
 
 
-@pytest.mark.parametrize("pin,configured,valid", [
-    ("", "false", "false"),            # variable missing / blank on the host
-    ("12345", "true", "false"),        # too short
-    ("k7m2qx", "true", "true"),        # exactly the minimum
+def _diag(raw_pin, **kw):
+    kw.setdefault("cloud_mode", True)
+    kw.setdefault("cookie_secret_present", True)
+    kw.setdefault("environ", {})
+    lines = cloud.auth_diagnostics(raw_pin, **kw)
+    return dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("HINT")), lines
+
+
+@pytest.mark.parametrize("raw,present,valid,ready", [
+    (None, "false", "false", "false"),        # missing
+    ("", "false", "false", "false"),          # empty
+    ("   ", "false", "false", "false"),       # whitespace only
+    ("12345", "true", "false", "false"),      # invalid: too short
+    ("k7m2qx", "true", "true", "true"),       # valid: exactly 6
+    ("  k7m2qx  ", "true", "true", "true"),   # valid, padded
 ])
-def test_pin_diagnostics_booleans(pin, configured, valid):
-    lines = cloud.pin_diagnostics(pin, cloud_mode=True)
-    assert lines[:3] == [f"SARA_PIN configured: {configured}",
-                         f"Minimum length valid: {valid}",
-                         "Cloud mode enabled: true"]
-    assert ("Cloud mode is locked" in " ".join(lines)) == (valid == "false")
+def test_auth_diagnostics_cases(raw, present, valid, ready):
+    d, lines = _diag(raw)
+    assert d["SARA_PIN_PRESENT"] == present
+    assert d["SARA_PIN_LENGTH_VALID"] == valid
+    assert d["CLOUD_MODE_ENABLED"] == "true"
+    assert d["AUTH_READY"] == ready
+    assert ("cloud mode is locked" in " ".join(lines)) == (ready == "false")
+    assert ("exists but is empty" in " ".join(lines)) == (raw is not None and not raw.strip())
+
+
+def test_auth_diagnostics_local_mode_is_always_ready():
+    d, _ = _diag(None, cloud_mode=False)
+    assert d["AUTH_READY"] == "true" and d["CLOUD_MODE_ENABLED"] == "false"
+
+
+def test_auth_diagnostics_cookie_secret_flag_does_not_gate_readiness():
+    d, lines = _diag("k7m2qx", cookie_secret_present=False)
+    assert d["COOKIE_SECRET_PRESENT"] == "false" and d["AUTH_READY"] == "true"
+    assert "SARA_SECRET_KEY is not set" in " ".join(lines)
+
+
+@pytest.mark.parametrize("name", ["sara_pin", "SARA_PIN ", " SARA_PIN", "SARA-PIN", "SARA_PIN_CODE", "PIN"])
+def test_auth_diagnostics_flags_mistyped_names(name):
+    d, lines = _diag(None, environ={name: "k7m2qx", "PATH": "/bin"})
+    assert repr(name) in d["SARA_PIN_SIMILAR_NAMES"]
+    assert "k7m2qx" not in " ".join(lines)
+    assert "name must be exactly SARA_PIN" in " ".join(lines)
+
+
+def test_auth_diagnostics_no_similar_names():
+    d, _ = _diag("k7m2qx", environ={"SARA_PIN": "k7m2qx", "PATH": "/bin", "SARA_CITY": "x"})
+    assert d["SARA_PIN_SIMILAR_NAMES"] == "none"
 
 
 def test_startup_diagnostics_never_print_the_pin(monkeypatch, capsys):
     private_pin = "zq9Wk7mX2v"
     _client(monkeypatch, pin=private_pin)
     out = capsys.readouterr().out
-    assert "[sara] SARA_PIN configured: true" in out
-    assert "[sara] Minimum length valid: true" in out
-    assert "[sara] Cloud mode enabled: true" in out
+    for line in ("SARA_PIN_PRESENT=true", "SARA_PIN_LENGTH_VALID=true", "COOKIE_SECRET_PRESENT=true",
+                 "CLOUD_MODE_ENABLED=true", "AUTH_READY=true"):
+        assert f"[sara] {line}" in out
     assert private_pin not in out and "test-" not in out
     assert str(len(private_pin)) not in out          # not even the length
 
 
 def test_startup_diagnostics_report_missing_pin(monkeypatch, capsys):
     monkeypatch.delenv("SARA_PIN", raising=False)
+    monkeypatch.delenv("SARA_SECRET_KEY", raising=False)
     monkeypatch.setenv("SARA_MODE", "cloud")
-    monkeypatch.setattr("my_python_project.ai._load_dotenv", lambda: None)
+    monkeypatch.setattr("my_python_project.ai._load_dotenv", lambda: [])
     c = TestClient(server.create_app(), base_url="https://testserver")
     out = capsys.readouterr().out
-    assert "[sara] SARA_PIN configured: false" in out and "Cloud mode is locked" in out
+    assert "[sara] SARA_PIN_PRESENT=false" in out
+    assert "[sara] COOKIE_SECRET_PRESENT=false" in out
+    assert "[sara] AUTH_READY=false" in out
+    assert c.get("/health").status_code == 200
     assert c.get("/login").status_code == 503
+    assert c.get("/").status_code == 503
+
+
+def test_render_secret_file_dotenv_is_loaded(monkeypatch, tmp_path):
+    """A PIN added as a Render Secret File (/etc/secrets/.env) is picked up,
+    but a real environment variable still wins over it."""
+    import os
+
+    from my_python_project import ai
+
+    secret_file = tmp_path / "secrets.env"
+    secret_file.write_text("export SARA_PIN=k7m2qx\nSARA_CITY=FromSecretFile\n", encoding="utf-8")
+    monkeypatch.setattr(ai, "_RENDER_SECRET_DOTENV", secret_file)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SARA_PIN", raising=False)
+    monkeypatch.setenv("SARA_CITY", "FromHost")
+    monkeypatch.setenv("SARA_MODE", "cloud")
+    monkeypatch.setenv("SARA_SECRET_KEY", "test-key")
+    try:
+        assert str(secret_file) in ai._load_dotenv()
+        assert os.environ["SARA_PIN"] == "k7m2qx"
+        assert os.environ["SARA_CITY"] == "FromHost"
+        c = TestClient(server.create_app(), base_url="https://testserver")
+        assert c.get("/login").status_code == 200
+        assert _login(c, "k7m2qx").headers["location"] == "/sara"
+    finally:
+        monkeypatch.delenv("SARA_PIN", raising=False)
+
+
+@pytest.mark.parametrize("path", ["/favicon.ico", "/favicon.svg"])
+def test_sara_favicon_served_even_when_locked(monkeypatch, path):
+    for pin in ("", GOOD_PIN):
+        r = _client(monkeypatch, pin=pin).get(path)
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("image/svg+xml")
+        assert b'fill="#10b981"' in r.content and b">S</text>" in r.content
+
+
+def test_login_page_links_sara_icon(monkeypatch):
+    assert 'href="/favicon.svg"' in _client(monkeypatch).get("/login").text
+
+
+def test_full_auth_flow_with_six_char_pin(monkeypatch):
+    c = _client(monkeypatch, pin="k7m2qx")
+    assert c.get("/health").status_code == 200
+    assert c.get("/login").status_code == 200
+    for bad in ("k7m2qy", "k7m2q", "", "K7M2QX"):
+        assert _login(c, bad).headers["location"] == "/login?error=1"
+    assert c.get("/notes").status_code == 401
+    assert _login(c, "k7m2qx").headers["location"] == "/sara"
+    assert c.get("/notes").status_code == 200
 
 
 @pytest.mark.parametrize("raw", ["   ", "\t\n"])

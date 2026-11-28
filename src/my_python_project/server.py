@@ -62,6 +62,16 @@ def _netinfo() -> dict:
     return {**data, "lan_ip": _lan_ip()}
 
 
+# The original SARA icon, identical to the dashboard's inline data-URI icon.
+SARA_ICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    b'<circle cx="50" cy="50" r="50" fill="#10b981"/>'
+    b'<text x="50" y="50" font-family="monospace" font-size="50" font-weight="bold" '
+    b'text-anchor="middle" dy=".3em" fill="#050b14">S</text></svg>'
+)
+_ICON_PATHS = frozenset({"/favicon.ico", "/favicon.svg"})
+
+
 def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) -> str:
     """Small themed PIN login page. ``min_len`` (CLOUD_MODE) adds browser-side
     length validation; the server still checks the PIN itself."""
@@ -78,6 +88,7 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SARA_OS // LOCKED</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
@@ -151,9 +162,9 @@ def create_app() -> FastAPI:
     try:
         from .ai import _load_dotenv
 
-        _load_dotenv()
+        dotenv_files = _load_dotenv()
     except Exception:  # noqa: BLE001
-        pass
+        dotenv_files = []
 
     is_cloud = cloud.is_cloud()
 
@@ -183,13 +194,17 @@ def create_app() -> FastAPI:
     # server fails closed and serves nothing but /health.
     pin = os.environ.get("SARA_PIN", "").strip()
     misconfigured = is_cloud and len(pin) < cloud.CLOUD_MIN_PIN_LENGTH
-    # Safe startup diagnostics (booleans only, never the PIN) for the host logs.
-    for line in cloud.pin_diagnostics(pin, cloud_mode=is_cloud):
+    # Safe startup diagnostics (booleans, names and paths only; never the PIN).
+    for line in cloud.auth_diagnostics(
+        os.environ.get(cloud.PIN_ENV), cloud_mode=is_cloud,
+        cookie_secret_present=bool(os.environ.get("SARA_SECRET_KEY", "").strip()),
+        dotenv_files=dotenv_files or [],
+    ):
         print(f"[sara] {line}", flush=True)
     auth_token = security.session_token(pin, security.server_secret()) if pin else ""
     _cookie = "sara_auth"
     # Reachable without logging in.
-    _open_paths = {"/login", "/health", "/favicon.ico"}
+    _open_paths = {"/login", "/health", *_ICON_PATHS}
 
     # Rate limits (per client, per minute). On by default in CLOUD_MODE only, so
     # LOCAL_MODE behaves exactly as before unless you opt in via the env vars.
@@ -216,7 +231,7 @@ def create_app() -> FastAPI:
                             status_code=429, headers={"Retry-After": str(retry)})
 
     # Paths that fire on a timer from the UI; logging them would flood the feed.
-    _quiet_paths = {"/events", "/health", "/favicon.ico", "/logs/backend"}
+    _quiet_paths = {"/events", "/health", *_ICON_PATHS, "/logs/backend"}
     # Timer polls: in the BACKEND log only when they fail or are slow.
     _poll_paths = {"/bluetooth/state", "/ac/state", "/ac/history", "/ac/report", "/ac/schedule", "/remote/status", "/netinfo", "/session"}
 
@@ -259,7 +274,7 @@ def create_app() -> FastAPI:
     def _gate(request: Request, path: str) -> Response | None:
         """Checks run before any route. Returns a response to stop the request."""
         # CLOUD_MODE without a strong PIN: fail closed rather than go public open.
-        if misconfigured and path != "/favicon.ico":
+        if misconfigured and path not in _ICON_PATHS:
             return Response(
                 "Sara is not configured: set SARA_PIN (at least "
                 f"{cloud.CLOUD_MIN_PIN_LENGTH} characters) in the server environment.",
@@ -10160,11 +10175,14 @@ def create_app() -> FastAPI:
     def sara():
         return _sara_page
 
+    # The SARA icon (green circle with an "S", same as the dashboard's inline
+    # icon) for pages without their own <link rel="icon"> and for browsers
+    # that request /favicon.ico directly. Served without login.
     @app.get("/favicon.ico")
+    @app.get("/favicon.svg")
     def favicon():
-        # Prevent 404 logs in system monitor for favicon requests
-        from fastapi import Response
-        return Response(content=b"", media_type="image/x-icon")
+        return Response(content=SARA_ICON_SVG, media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/logs/backend")
     def logs_backend(after: int = 0):
