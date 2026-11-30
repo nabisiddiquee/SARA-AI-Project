@@ -198,7 +198,8 @@ def test_no_horizontal_overflow_or_clipped_controls(browser, base_url, auth_stat
     assert r["bad"] == [], r
 
 
-@pytest.mark.parametrize("w,h", [(360, 800), (390, 844), (430, 932)])
+# Tablets keep the header + slide-out menu; phones use the app shell (test_mobile_app_e2e.py).
+@pytest.mark.parametrize("w,h", [(768, 1024), (820, 1180), (900, 1200)])
 def test_mobile_header_and_menu(browser, base_url, auth_state, w, h):
     page = _page(browser, base_url, auth_state, w, h)
     for bid in ("mMenuBtn", "mSettingsBtn"):
@@ -224,7 +225,8 @@ def test_mobile_header_and_menu(browser, base_url, auth_state, w, h):
     page.wait_for_timeout(600)
     win = page.locator("#mapsWin").bounding_box()
     page.context.close()
-    assert win and win["x"] <= 1 and win["y"] <= 1 and win["width"] >= w - 1 and win["height"] >= h - 1
+    # Tablets show the map as a floating window (phones: full screen, see test_mobile_app_e2e.py).
+    assert win and win["x"] >= 0 and win["y"] >= 0 and win["x"] + win["width"] <= w + 1 and win["y"] + win["height"] <= h + 1, win
 
 
 def test_desktop_layout_unchanged(browser, base_url, auth_state):
@@ -244,9 +246,11 @@ def test_desktop_layout_unchanged(browser, base_url, auth_state):
 
 def test_resize_moves_toolbar_back(browser, base_url, auth_state):
     page = _page(browser, base_url, auth_state, 390, 844)
-    assert page.locator("#mNav .header-actions").count() == 1
+    assert page.locator("#mSheetSettings .header-actions").count() == 1     # phone: in the Settings sheet
+    page.set_viewport_size({"width": 820, "height": 1180})
+    page.wait_for_function("!!document.querySelector('#mNav .header-actions')", timeout=5000)   # tablet: in the menu
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.wait_for_timeout(300)
+    page.wait_for_function("!!document.querySelector('#headerPanel .header-actions')", timeout=5000)
     back = page.locator("#headerPanel .header-actions").count()
     groups = page.locator("#controlsPanel #langSelect").count()
     page.context.close()
@@ -266,8 +270,9 @@ def test_login_page_mobile(browser, base_url):
 
 def test_long_chat_response_wraps(browser, base_url, auth_state):
     page = _page(browser, base_url, auth_state, 360, 800)
-    page.evaluate("document.getElementById('aiBrain').textContent = 'A'.repeat(4000) + ' ' + 'long words '.repeat(400)")
-    r = page.evaluate("(() => { const e = document.getElementById('aiBrain').getBoundingClientRect(); "
+    page.click("#mNavChat")
+    page.evaluate("window.saraChatHook('reply', 'A'.repeat(4000) + ' ' + 'long words '.repeat(400))")
+    r = page.evaluate("(() => { const e = document.querySelector('#mMsgs .m-msg.sara:last-child .m-bubble').getBoundingClientRect(); "
                       "return {sw: document.documentElement.scrollWidth, w: innerWidth, right: e.right}; })()")
     page.context.close()
     assert r["sw"] <= r["w"] and r["right"] <= r["w"] + 1
@@ -275,7 +280,7 @@ def test_long_chat_response_wraps(browser, base_url, auth_state):
 
 def test_inputs_do_not_trigger_ios_zoom(browser, base_url, auth_state):
     page = _page(browser, base_url, auth_state, 390, 844)
-    sizes = page.evaluate("['cmdInput', 'aiInput', 'mpTo', 'mpFrom'].map(id => parseFloat(getComputedStyle(document.getElementById(id)).fontSize))")
+    sizes = page.evaluate("['mCmd', 'mChatInput', 'mpTo', 'mpFrom'].map(id => parseFloat(getComputedStyle(document.getElementById(id)).fontSize))")
     page.context.close()
     assert min(sizes) >= 16, sizes
 
@@ -284,8 +289,9 @@ def test_inputs_do_not_trigger_ios_zoom(browser, base_url, auth_state):
 
 
 def _type_command(page, text):
-    page.fill("#cmdInput", text)
-    page.press("#cmdInput", "Enter")
+    sel = "#mCmd" if page.locator("#mCmd").is_visible() else "#cmdInput"   # phone composer or desktop input
+    page.fill(sel, text)
+    page.press(sel, "Enter")
 
 
 def _overlaps(boxes):
@@ -306,7 +312,7 @@ def test_voice_command_opens_fullscreen_map_on_phone(browser, base_url, auth_sta
     page.wait_for_timeout(500)
     win = page.locator("#mapsWin").bounding_box()
     mp = page.locator("#mpMap").bounding_box()
-    btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpClose")]
+    btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpBack", "#mpLocFab")]
     pins = page.eval_on_selector_all("#mpMap .mp-pin", "els => els.map(e => e.getBoundingClientRect())")
     info = page.evaluate("({from: mpFrom.value, to: mpTo.value, routes: [...document.querySelectorAll('#mpRoutes .mp-route')].map(b => b.textContent), engine: mapsWin.dataset.engine, nav: mpNav.dataset.url})")
     page.context.close()
@@ -327,7 +333,7 @@ def test_landscape_map_layout_and_orientation_change(browser, base_url, auth_sta
     page.set_viewport_size({"width": 844, "height": 390})        # rotate to landscape
     page.wait_for_timeout(800)
     mp = page.locator("#mpMap").bounding_box()
-    btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpClose")]
+    btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpBack", "#mpLocFab")]
     pins = page.eval_on_selector_all("#mpMap .mp-pin", "els => els.map(e => e.getBoundingClientRect())")
     sw = page.evaluate("document.documentElement.scrollWidth")
     page.context.close()

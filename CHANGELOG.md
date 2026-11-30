@@ -5,6 +5,69 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ---
 
+## 2026-11-30
+
+### 12:50 PM: Phone UI follows the light / dark theme
+- **Fixed:** the phone app shell now follows **Settings → Theme**. Home,
+  Chat, Apps, Settings, the News/Camera/Logs sheets and the full-screen Maps
+  screen switch between dark and light right away, and the choice is
+  remembered (same `theme` setting as desktop).
+- Contrast fixed for light mode: the online badge, mic buttons, inline code,
+  links, Auto Mic/Skills labels, map fields, route cards and Start
+  Navigation.
+- Tool windows (Quran, Radio, Skills, Notebook, Calculator) keep their dark
+  design in both themes, as they do on desktop.
+- **Desktop unchanged in both themes:** element geometry was compared with
+  `main` at 1920/1440/1280/1024/768px in Chromium and WebKit, dark and light.
+- **Tests:** a new browser test switches the theme on a phone and checks the
+  shell, Maps and the tool windows.
+
+### 12:25 PM: Native-app phone UI (branch `feature/mobile-app-shell`)
+- **New: phone app shell.** Phones (≤ 767px, and phones in landscape) no
+  longer get a squeezed desktop dashboard. They get an app with a bottom tab
+  bar: **Home · Chat · Maps · Apps**.
+  - **Home:** SARA logo, online status and Settings in a compact header;
+    an animated SARA orb that shows Ready / Listening / Thinking / Speaking;
+    a greeting with your name; a command box with a send button; a large mic
+    button; and 8 quick-access cards.
+  - **Chat:** a full-screen conversation with message bubbles, Markdown
+    (bold, lists, links, inline code and code blocks), a typing indicator,
+    suggestion chips, a mic button and a message box that stays above the
+    keyboard. It's kept for the browser session and can be cleared.
+    Commands typed or spoken on Home open Chat automatically.
+  - **Maps:** full screen with a Back button, a "my location" button,
+    compact From/To and travel modes, distance and time per route, and
+    Start Navigation. It still uses OSRM routing and the existing Google
+    Maps / OpenStreetMap setup.
+  - **Apps:** Weather, Stocks, News, Skills, Quran, Radio, Notebook,
+    Calculator, Maps, Camera, System logs and Settings. Tool windows open
+    full screen. Weather and Stocks run in Chat. Skills examples go to Chat.
+  - **Settings:** the existing toolbar (Auto Mic, voice, Bluetooth, AC,
+    theme...) and the language and camera choices, plus Change name/voice,
+    Log out and the cloud-mode notice.
+- **How it works:** no feature was rewritten. The shell sends commands
+  through the same `runCustomCommand()`, and existing panels (media player,
+  news, camera, logs, toolbar) are *moved* into the shell on phones so
+  their handlers keep working. They move back on wider screens.
+- **Phone details:** `100dvh` plus the visual viewport (the input stays above
+  the iOS/Android keyboard and the tab bar hides while typing), safe-area
+  insets, 44px+ touch targets, 16px inputs (no iOS zoom), zoom still
+  allowed, no sideways scrolling, and reduced motion is respected.
+- **Login:** larger phone unlock screen (56px PIN field, 54px button). Same
+  form and same authentication.
+- **Fixed:** in landscape on phones, the Maps window was always on screen,
+  even when closed, because `display: grid !important` beat `[hidden]`.
+- **Fixed:** the welcome banner and cloud notice covered content on phones.
+- **Desktop and tablet unchanged:** every rule is inside a phone-only media
+  query. Element boxes and styles were measured before and after at 1920,
+  1440, 1280, 1024 and 768px in Chromium and WebKit, and they match. The
+  only differences are live content (clock, log timings, signal bars).
+- **Tests:** 443 unit tests; Playwright (Chromium + WebKit) old suite
+  updated and a new `tests/e2e/test_mobile_app_e2e.py` covering layout at
+  320–1440px and in landscape, tabs, chat, Markdown and HTML escaping,
+  keyboard handling (simulated), mic, settings, every app, maps, rotation,
+  restoring desktop panels, and login. Not tested on a physical phone.
+
 ## 2026-11-28
 
 ### 10:05 PM: Mobile layout fix, Google Maps support, OSM 403 fix
