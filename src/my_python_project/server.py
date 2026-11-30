@@ -116,6 +116,41 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
     border: 1px solid #10b981; border-radius: 8px; color: #10b981; font-family: inherit; }}
   button:hover {{ background: rgba(16,185,129,0.25); box-shadow: 0 0 15px rgba(16,185,129,0.4); }}
   .err {{ min-height: 18px; margin-top: 12px; font-size: 11px; color: #ef4444; letter-spacing: 1px; }}
+  /* PIN field with show/hide, loader, progress and status (all screen sizes). */
+  .pinwrap {{ position: relative; }}
+  .pinwrap input {{ padding-left: 48px; padding-right: 48px; }}
+  .eye {{ position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px;
+    margin: 0; padding: 0; min-height: 0; display: grid; place-items: center; border: 0; border-radius: 10px;
+    background: none; color: #6ee7b7; letter-spacing: 0; text-transform: none; box-shadow: none; }}
+  .eye:hover {{ background: rgba(16,185,129,0.12); box-shadow: none; }}
+  .eye svg {{ width: 20px; height: 20px; }} .eye .off {{ display: none; }}
+  .eye[aria-pressed="true"] .on {{ display: none; }} .eye[aria-pressed="true"] .off {{ display: block; }}
+  #unlockBtn {{ position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; }}
+  #unlockBtn .spin {{ display: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor;
+    border-right-color: transparent; animation: spin .8s linear infinite; }}
+  #unlockBtn:disabled {{ cursor: progress; opacity: 0.95; }}
+  .bar {{ height: 3px; margin-top: 14px; border-radius: 3px; overflow: hidden; background: rgba(16,185,129,0.12); visibility: hidden; }}
+  .bar i {{ display: block; height: 100%; width: 40%; border-radius: 3px; background: linear-gradient(90deg, #10b981, #22d3ee); }}
+  .msg {{ min-height: 0; margin-top: 10px; font-size: 12px; line-height: 1.45; color: #6ee7b7; letter-spacing: 0.3px; }}
+  .msg:empty {{ margin: 0; }}
+  body.auth #unlockBtn .spin {{ display: block; }}
+  body.auth #unlockBtn {{ opacity: 1 !important; color: #6ee7b7 !important; background: rgba(16,185,129,0.22) !important; border-color: #10b981 !important; }}
+  body.auth .bar {{ visibility: visible; }}
+  body.auth .bar i {{ animation: slide 1.1s ease-in-out infinite; }}
+  body.auth .card {{ box-shadow: 0 0 60px rgba(16,185,129,0.35); }}
+  body.auth .err {{ visibility: hidden; }}
+  @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+  @keyframes slide {{ 0% {{ transform: translateX(-110%); }} 100% {{ transform: translateX(260%); }} }}
+  @media (prefers-reduced-motion: reduce) {{ body.auth .bar i {{ animation-duration: 2.4s; }} }}
+  /* Light theme (same "theme" setting as the dashboard). */
+  :root[data-theme="light"] body {{ background: radial-gradient(circle at center, #f4f8fc, #e3ebf5); color: #065f46; }}
+  :root[data-theme="light"] .card {{ background: rgba(255,255,255,0.92); border-color: rgba(5,150,105,0.3); box-shadow: 0 10px 40px rgba(15,23,42,0.12); }}
+  :root[data-theme="light"] .title {{ color: #047857; text-shadow: none; }}
+  :root[data-theme="light"] .sub, :root[data-theme="light"] .msg {{ color: #047857; }}
+  :root[data-theme="light"] input {{ background: #fff; color: #0f172a; border-color: rgba(15,23,42,0.18); }}
+  :root[data-theme="light"] .eye {{ color: #047857; }}
+  :root[data-theme="light"] .err {{ color: #b91c1c; }}
+  :root[data-theme="light"] button[type=submit] {{ color: #065f46; }}
   /* Phones: a full-height, thumb-friendly unlock screen (desktop unchanged). */
   @media (max-width: 767px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {{
     body {{ height: auto; min-height: 100vh; min-height: 100dvh;
@@ -132,6 +167,10 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
     button {{ min-height: 54px; margin-top: 14px; font-size: 15px; border-radius: 14px;
       background: linear-gradient(135deg, #10b981, #22d3ee); color: #04121a; border: 0; }}
     .err {{ font-size: 13px; }}
+    .msg {{ font-size: 13px; }}
+    :root[data-theme="light"] body {{ background: radial-gradient(120% 60% at 50% 0%, rgba(16,185,129,0.14), transparent 60%), #eef3f9; }}
+    :root[data-theme="light"] button[type=submit] {{ color: #04121a; }}
+    body.auth #unlockBtn {{ color: #04121a !important; background: linear-gradient(135deg, #10b981, #22d3ee) !important; border: 0 !important; }}
   }}
   @media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {{
     .card {{ padding: 18px 22px; }} .card::before {{ width: 44px; height: 44px; margin-bottom: 8px; }}
@@ -139,14 +178,60 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
   }}
 </style></head>
 <body>
-  <form class="card" method="post" action="/login">
+  <form class="card" method="post" action="/login" id="loginForm">
     <div class="title">SARA_OS</div>
-    <div class="sub">ENTER PIN TO UNLOCK</div>
-    <input type="password" name="pin" inputmode="numeric" autocomplete="off"
-           placeholder="••••" autofocus{length_attrs}>
-    <button type="submit">Unlock</button>
+    <div class="sub" id="pinLabel">ENTER PIN TO UNLOCK</div>
+    <div class="pinwrap">
+      <input type="password" name="pin" id="pin" inputmode="numeric" autocomplete="off" enterkeyhint="go"
+             aria-labelledby="pinLabel" placeholder="••••" autofocus{length_attrs}>
+      <button type="button" class="eye" id="pinEye" aria-label="Show PIN" aria-pressed="false" aria-controls="pin">
+        <svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19C5 19 1 12 1 12a18.5 18.5 0 0 1 5-5.9M9.9 4.2A9.6 9.6 0 0 1 12 4c7 0 11 8 11 8a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M1 1l22 22"/></svg>
+      </button>
+    </div>
+    <button type="submit" id="unlockBtn"><span class="spin" aria-hidden="true"></span><span class="lbl">Unlock</span></button>
+    <div class="bar" aria-hidden="true"><i></i></div>
+    <div class="msg" id="loginMsg" role="status" aria-live="polite"></div>
     {err}
   </form>
+<script>
+(function () {{
+  try {{ var t = localStorage.getItem("theme"); if (t === "light") document.documentElement.setAttribute("data-theme", "light"); }} catch (e) {{}}
+  var form = document.getElementById("loginForm"), btn = document.getElementById("unlockBtn"),
+      pin = document.getElementById("pin"), eye = document.getElementById("pinEye"),
+      msg = document.getElementById("loginMsg"), lbl = btn.querySelector(".lbl");
+  var busy = false, timers = [];
+  eye.addEventListener("click", function () {{
+    var show = pin.type === "password";
+    pin.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", String(show));
+    eye.setAttribute("aria-label", show ? "Hide PIN" : "Show PIN");
+    pin.focus();
+  }});
+  function reset(text) {{
+    busy = false; timers.forEach(clearTimeout); timers = [];
+    document.body.classList.remove("auth");
+    btn.disabled = false; btn.removeAttribute("aria-busy"); pin.readOnly = false;
+    lbl.textContent = "Unlock"; msg.textContent = text || "";
+  }}
+  // The browser only fires "submit" after its own checks (e.g. minimum length) pass.
+  form.addEventListener("submit", function (e) {{
+    if (busy) {{ e.preventDefault(); return; }}      // no double submissions
+    busy = true;
+    document.body.classList.add("auth");
+    lbl.textContent = "Authenticating…";
+    btn.setAttribute("aria-busy", "true");
+    pin.readOnly = true;                             // readOnly (not disabled) so the PIN is still sent
+    setTimeout(function () {{ if (busy) btn.disabled = true; }}, 0);
+    // A sleeping free server can take a while to wake up: say so, keep waiting.
+    timers.push(setTimeout(function () {{ msg.textContent = "Server is waking up… this can take up to a minute."; }}, 4000));
+    timers.push(setTimeout(function () {{ msg.textContent = "Still connecting… please keep this page open."; }}, 25000));
+    timers.push(setTimeout(function () {{ reset("No response from the server. Check your connection and try again."); }}, 120000));
+  }});
+  // Coming back with the browser's Back button: start fresh.
+  window.addEventListener("pageshow", function (e) {{ if (e.persisted) reset(""); }});
+}})();
+</script>
 </body></html>
 """
 
@@ -4102,6 +4187,69 @@ def create_app() -> FastAPI:
       /* / Apps with a bottom tab bar. Tablets and desktop never match these   */
       /* queries, and every shell element is display:none outside them.        */
       /* ===================================================================== */
+
+      /* --- Map inputs (v2): From / To, swap, clear, current location, voice --- */
+      #mpForm { display: flex; flex-direction: column; gap: 6px; container-type: inline-size; }
+      #mpForm .mp-stack { display: grid; grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr); align-items: center; gap: 6px; }
+      #mpForm .mp-field { min-height: 42px; padding: 0 3px 0 12px; gap: 4px; }
+      #mpForm .mp-field input { height: 40px; font-size: 14px; }
+      #mpForm .mp-field input.is-here { color: #93c5fd; }
+      #mpForm .mp-field.bad { border-color: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18); }
+      .mp-dot { flex: 0 0 10px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); box-sizing: border-box; }
+      .mp-dot.src { background: #10b981; } .mp-dot.dst { background: #ef4444; }
+      .mp-x, .mp-fbtn { flex: 0 0 auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: none; color: #94a3b8; cursor: pointer; }
+      .mp-x:hover, .mp-fbtn:hover { color: #fff; background: rgba(148, 163, 184, 0.14); }
+      .mp-x[hidden], .mp-fbtn[hidden] { display: none; }
+      .mp-x svg { width: 14px; height: 14px; } .mp-fbtn svg { width: 19px; height: 19px; }
+      #mpLocate { color: #60a5fa; }
+      .mp-fbtn.busy svg { animation: mpSpin 1s linear infinite; }
+      .mp-fbtn.on { background: #22d3ee; color: #04121a; animation: mpMicPulse 1.2s ease-out infinite; }
+      @keyframes mpSpin { to { transform: rotate(360deg); } }
+      @keyframes mpMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.5); } 100% { box-shadow: 0 0 0 10px rgba(34, 211, 238, 0); } }
+      .mp-swap { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border-radius: 50%; cursor: pointer;
+        border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(15, 23, 42, 0.85); color: #cbd5e1; }
+      .mp-swap:hover { border-color: #22d3ee; color: #fff; }
+      .mp-swap svg { width: 18px; height: 18px; transform: rotate(90deg); }
+      .mp-swap.spin svg { animation: mpSwapSpin .35s ease-out; }
+      @keyframes mpSwapSpin { from { transform: rotate(-90deg); } to { transform: rotate(90deg); } }
+      .mp-locbar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 3px 2px 10px; border-radius: 10px; font-size: 12px; line-height: 1.35;
+        color: #93c5fd; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.22); }
+      .mp-locbar[hidden] { display: none; }
+      .mp-loctxt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .mp-locbar.ok .mp-loctxt, .mp-locbar.busy .mp-loctxt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mp-locbar.warn { color: #fcd34d; background: rgba(250, 204, 21, 0.08); border-color: rgba(250, 204, 21, 0.25); }
+      .mp-locbar.err, .mp-locbar.denied { color: #fca5a5; background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.25); }
+      .mp-locspin { display: none; flex: 0 0 14px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: mpSpin .8s linear infinite; box-sizing: border-box; }
+      .mp-locbar.busy .mp-locspin { display: block; }
+      #mpModes { align-items: center; container-type: inline-size; }
+      #mpModes .mp-chip { display: inline-flex; align-items: center; gap: 6px; }
+      #mpNearby:empty { display: none; }
+      /* Go stays pinned at the right edge while the chips row scrolls. */
+      #mpGo { position: sticky; right: 0; z-index: 2; box-shadow: -14px 0 12px 2px rgba(10, 16, 32, 0.95); }
+      #mpGo { margin-left: auto; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; letter-spacing: 0.3px; }
+      #mpGo svg { width: 16px; height: 16px; }
+      #mpGo .mp-go-short { display: none; }
+      .mp-go-spin { display: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: mpSpin .8s linear infinite; box-sizing: border-box; }
+      #mpGo.busy .mp-go-spin { display: block; } #mpGo.busy svg { display: none; }
+      /* Narrow (phone, landscape side panel): stacked fields, swap on the right. */
+      @container (max-width: 560px) {
+        #mpForm .mp-stack { grid-template-columns: minmax(0, 1fr) 40px; }
+        #mpForm .mp-from { grid-area: 1 / 1; } #mpForm .mp-to { grid-area: 2 / 1; }
+        #mpForm .mp-swap { grid-area: 1 / 2 / 3 / 3; width: 40px; height: 40px; }
+      }
+      @container (max-width: 470px) {
+        #mpModes .mp-chip-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        #mpGo .mp-go-long { display: none; } #mpGo .mp-go-short { display: inline; }
+      }
+      /* Touch screens: 44px targets, 16px text (no iOS zoom). */
+      @media (pointer: coarse) {
+        #mpForm .mp-field { min-height: 48px; }
+        #mpForm .mp-field input { height: 46px; font-size: 16px; }
+        .mp-x, .mp-fbtn { width: 44px; height: 44px; }
+        .mp-swap, #mpForm .mp-swap { width: 44px; height: 44px; }
+        #mpGo { height: 44px; min-width: 64px; }
+        @container (max-width: 560px) { #mpForm .mp-stack { grid-template-columns: minmax(0, 1fr) 44px; } }
+      }
       #mApp, .m-sheet, .m-toast, .mp-back, .mp-locfab { display: none; }
 
       @media (max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
@@ -4578,6 +4726,16 @@ def create_app() -> FastAPI:
         :root[data-theme="light"] .maps-win .mp-actions button { background: #fff; color: #0f172a; border-color: rgba(15, 23, 42, 0.18); }
         :root[data-theme="light"] .maps-win .mp-actions .mp-primary { color: #04121a; border: 0; background: linear-gradient(135deg, #10b981, #22d3ee); }
         :root[data-theme="light"] .maps-win .mp-locfab { background: #fff; color: #0e7490; border-color: rgba(15, 23, 42, 0.16); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
+        :root[data-theme="light"] .maps-win #mpGo { box-shadow: -14px 0 12px 2px rgba(244, 247, 251, 0.95); }
+        :root:not([data-theme="light"]) .maps-win #mpGo { box-shadow: -14px 0 12px 2px rgba(7, 13, 25, 0.95); }
+        :root[data-theme="light"] .maps-win .mp-x, :root[data-theme="light"] .maps-win .mp-fbtn { color: #475569; }
+        :root[data-theme="light"] .maps-win #mpLocate { color: #2563eb; }
+        :root[data-theme="light"] .maps-win .mp-fbtn.on { color: #04121a; }
+        :root[data-theme="light"] .maps-win .mp-swap { background: #fff; color: #334155; border-color: rgba(15, 23, 42, 0.18); }
+        :root[data-theme="light"] .maps-win #mpForm .mp-field input.is-here { color: #1d4ed8; }
+        :root[data-theme="light"] .maps-win .mp-locbar { color: #1e40af; background: #eff6ff; border-color: rgba(37, 99, 235, 0.25); }
+        :root[data-theme="light"] .maps-win .mp-locbar.warn { color: #92400e; background: #fffbeb; border-color: rgba(217, 119, 6, 0.3); }
+        :root[data-theme="light"] .maps-win .mp-locbar.err, :root[data-theme="light"] .maps-win .mp-locbar.denied { color: #b91c1c; background: #fef2f2; border-color: rgba(220, 38, 38, 0.3); }
         :root[data-theme="light"] .maps-win .mp-actions { background: #fff !important; border-color: rgba(15, 23, 42, 0.1) !important; }
       }
 
@@ -4870,23 +5028,35 @@ def create_app() -> FastAPI:
         <button type="button" class="mp-icon" id="mpFull" title="Fullscreen" aria-label="Toggle fullscreen map">⛶</button>
         <button type="button" class="tw-x" data-close title="Close (Esc)" aria-label="Close map">×</button>
       </header>
-      <form class="mp-form" id="mpForm" autocomplete="off">
-        <label class="mp-field"><b>FROM</b>
-          <input id="mpFrom" type="text" maxlength="120" placeholder="My location (blank)" aria-label="Start location (leave blank for your current location)" enterkeyhint="next">
-          <button type="button" class="mp-icon" id="mpLocate" title="Use my current location" aria-label="Use my current location">📍</button>
-        </label>
-        <label class="mp-field"><b>TO</b>
-          <input id="mpTo" type="text" maxlength="120" placeholder="Destination, e.g. Patna" aria-label="Destination" enterkeyhint="go">
-        </label>
-        <button type="submit" class="mp-go" id="mpGo">GO</button>
+      <form class="mp-form" id="mpForm" autocomplete="off" novalidate>
+        <div class="mp-stack">
+          <div class="mp-field mp-from">
+            <span class="mp-dot src" aria-hidden="true"></span>
+            <input id="mpFrom" type="text" maxlength="120" placeholder="Current location, or type a start place" aria-label="Start location (empty = your current location)" aria-describedby="mpLocBar" enterkeyhint="next" spellcheck="false" autocomplete="off">
+            <button type="button" class="mp-x" data-clear="mpFrom" aria-label="Clear start location" title="Clear" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            <button type="button" class="mp-fbtn" id="mpLocate" title="Use my current location" aria-label="Use my current location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg></button>
+          </div>
+          <button type="button" class="mp-swap" id="mpSwap" aria-label="Swap start and destination" title="Swap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
+          <div class="mp-field mp-to">
+            <span class="mp-dot dst" aria-hidden="true"></span>
+            <input id="mpTo" type="text" maxlength="120" placeholder="Where to? e.g. Patna" aria-label="Destination" enterkeyhint="go" spellcheck="false" autocomplete="off">
+            <button type="button" class="mp-x" data-clear="mpTo" aria-label="Clear destination" title="Clear" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            <button type="button" class="mp-fbtn" id="mpMic" aria-label="Say the destination" title="Say the destination" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
+          </div>
+        </div>
+        <div class="mp-locbar" id="mpLocBar" role="status" aria-live="polite" hidden>
+          <span class="mp-locspin" aria-hidden="true"></span>
+          <span class="mp-loctxt" id="mpLocText"></span>
+          <button type="button" class="mp-fbtn" id="mpLocRefresh" aria-label="Refresh current location" title="Refresh location" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+        </div>
       </form>
       <div class="mp-row" role="group" aria-label="Travel mode" id="mpModes">
-        <button type="button" class="mp-chip on" data-mode="driving">🚗 Drive</button>
-        <button type="button" class="mp-chip" data-mode="walking">🚶 Walk</button>
-        <button type="button" class="mp-chip" data-mode="bicycling">🚲 Cycle</button>
-        <button type="button" class="mp-chip" data-mode="transit">🚆 Transit</button>
-        <span class="mp-sep" aria-hidden="true"></span>
+        <button type="button" class="mp-chip on" data-mode="driving" aria-label="Drive" title="Drive"><span aria-hidden="true">🚗</span><span class="mp-chip-t">Drive</span></button>
+        <button type="button" class="mp-chip" data-mode="walking" aria-label="Walk" title="Walk"><span aria-hidden="true">🚶</span><span class="mp-chip-t">Walk</span></button>
+        <button type="button" class="mp-chip" data-mode="bicycling" aria-label="Cycle" title="Cycle"><span aria-hidden="true">🚲</span><span class="mp-chip-t">Cycle</span></button>
+        <button type="button" class="mp-chip" data-mode="transit" aria-label="Transit" title="Public transport"><span aria-hidden="true">🚆</span><span class="mp-chip-t">Transit</span></button>
         <span id="mpNearby" class="mp-row" style="padding: 0; overflow: visible;" role="group" aria-label="Nearby places"></span>
+        <button type="submit" form="mpForm" class="mp-go" id="mpGo"><span class="mp-go-spin" aria-hidden="true"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span class="mp-go-long">Get directions</span><span class="mp-go-short">Go</span></button>
       </div>
       <div class="mp-body"><div id="mpMap" role="application" aria-label="Interactive map"></div>
         <button type="button" class="mp-locfab" id="mpLocFab" aria-label="Show my current location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
@@ -6796,6 +6966,8 @@ def create_app() -> FastAPI:
         try {
           const r = await fetch(`/events?after_id=${afterId}`);
           const data = await r.json();
+          // The first poll after a (re)load returns old events: history, not new replies.
+          const catchUp = afterId === 0;
           for (let e of data.events) {
             afterId = Math.max(afterId, e.id);
             if (e.kind === 'bt_connected' || e.kind === 'bt_disconnected') announceBluetooth(e);
@@ -6804,7 +6976,9 @@ def create_app() -> FastAPI:
             if (e.kind === 'phone') { handlePhoneEvent(e); continue; }
             if (e.kind === 'inbox') { e = { ...e, message: announceInbox(e) }; }
             if (e.kind === 'ai_task') {
+               window.saraReplaying = catchUp;       // phone chat: don't re-add old replies
                setAiResponse(e.message);
+               window.saraReplaying = false;
                aiBrain.style.boxShadow = "inset 0 0 30px rgba(59, 130, 246, 0.2)";
                setTimeout(() => aiBrain.style.boxShadow = "inset 0 0 20px rgba(59, 130, 246, 0.05)", 1000);
             }
@@ -9868,13 +10042,13 @@ def create_app() -> FastAPI:
         // The cloud-mode notice is fixed above everything; keep it from covering
         // the map's buttons while the map is open.
         function cloudNote(show) { const n = document.getElementById("saraCloudNote"); if (n) n.style.display = show ? "" : "none"; }
-        const tw = toolWin("mapsWin", "mapsBtn", () => { cloudNote(false); ensureMap(); });
+        const tw = toolWin("mapsWin", "mapsBtn", () => { cloudNote(false); ensureMap(); setTimeout(autoLocate, 0); });
         const origOpen = tw.open, origClose = tw.close;
-        tw.open = () => { cloudNote(false); origOpen(); };
-        tw.close = () => { exitFull(); origClose(); here = null; cloudNote(true); };
+        tw.open = () => { cloudNote(false); origOpen(); setTimeout(autoLocate, 0); };
+        tw.close = () => { exitFull(); origClose(); forgetHere(); cloudNote(true); };
         new MutationObserver(() => cloudNote(win.hidden)).observe(win, { attributes: true, attributeFilter: ["hidden"] });
-        win.querySelector("[data-close]").addEventListener("click", () => { here = null; exitFull(); });
-        win.addEventListener("keydown", (e) => { if (e.key === "Escape") { here = null; exitFull(); } });
+        win.querySelector("[data-close]").addEventListener("click", () => { forgetHere(); exitFull(); });
+        win.addEventListener("keydown", (e) => { if (e.key === "Escape") { forgetHere(); exitFull(); } });
 
         function setStatus(text, cls) { statusEl.textContent = text || ""; statusEl.className = "mp-status" + (cls ? " " + cls : ""); }
         function note(text, cls) { noteEl.hidden = !text; noteEl.textContent = text || ""; noteEl.className = "mp-note" + (cls ? " " + cls : ""); }
@@ -9960,6 +10134,11 @@ def create_app() -> FastAPI:
             if (onClick) l.addListener("click", onClick);
             this.items.push(l);
           },
+          circle(p, r) {
+            if (!this.g.Circle) return;
+            this.items.push(new this.g.Circle({ center: { lat: p[0], lng: p[1] }, radius: r, map: this.map, clickable: false,
+              strokeColor: "#3b82f6", strokeOpacity: 0.6, strokeWeight: 1, fillColor: "#3b82f6", fillOpacity: 0.12 }));
+          },
           fit(pts) { const b = new this.g.LatLngBounds(); pts.forEach(p => b.extend({ lat: p[0], lng: p[1] })); this.map.fitBounds(b, 40); },
           view(p, z) { this.map.setCenter({ lat: p[0], lng: p[1] }); this.map.setZoom(z); },
           resize() {},          // Google maps follow their container's size
@@ -9984,6 +10163,7 @@ def create_app() -> FastAPI:
             const l = L.polyline(pts, { color: st.color, weight: st.weight, opacity: st.opacity, dashArray: st.dashed ? "8 8" : null }).addTo(this.layers);
             if (onClick) l.on("click", onClick);
           },
+          circle(p, r) { L.circle(p, { radius: r, color: "#3b82f6", weight: 1, opacity: 0.6, fillOpacity: 0.12, interactive: false }).addTo(this.layers); },
           fit(pts) { this.map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] }); },
           view(p, z) { this.map.setView(p, z); },
           resize() { if (this.map) this.map.invalidateSize(); },
@@ -10100,22 +10280,130 @@ def create_app() -> FastAPI:
           return false;
         }
 
-        function locate() {
-          return new Promise((resolve) => {
-            if (!window.isSecureContext) { setStatus("Location ke liye HTTPS chahiye · start location likhiye", "warn"); return resolve(null); }
-            if (!navigator.geolocation) { setStatus("Browser location support nahi karta", "warn"); return resolve(null); }
-            setStatus("Location permission… · Allow location access");
-            navigator.geolocation.getCurrentPosition((pos) => {
-              here = [pos.coords.latitude, pos.coords.longitude];
-              setStatus("📍 Location mil gayi · Location found", "ok");
-              resolve(here);
+        // --- Current location ------------------------------------------------
+        // One fix per request (no tracking), kept in memory only and dropped when
+        // the map closes. Never replaced by an IP-based guess.
+        const locBar = $("mpLocBar"), locText = $("mpLocText"), locBtn = $("mpLocate"), locRefresh = $("mpLocRefresh");
+        let locP = null, hereAcc = null, hereLabel = "";
+        const fmtPt = (p) => p[0].toFixed(5) + ", " + p[1].toFixed(5);
+        const fmtAcc = (m) => (m >= 1000 ? "±" + (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : "±" + Math.round(m) + " m");
+        const COORDS_RE = /^\\s*(-?\\d{1,3}(?:\\.\\d+)?)\\s*,\\s*(-?\\d{1,3}(?:\\.\\d+)?)\\s*$/;
+        function parseCoords(v) {           // [lat, lon] | false (out of range) | null (not coordinates)
+          const m = COORDS_RE.exec(v || "");
+          if (!m) return null;
+          const lat = +m[1], lon = +m[2];
+          return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : false;
+        }
+        function locState(kind, text) {
+          locBar.hidden = !kind;
+          locBar.className = "mp-locbar" + (kind ? " " + kind : "");
+          locText.textContent = text || "";
+          const busy = kind === "busy";
+          locBtn.classList.toggle("busy", busy);
+          locBtn.setAttribute("aria-busy", String(busy));
+          locRefresh.hidden = !kind || busy;
+          locRefresh.setAttribute("aria-label", kind === "ok" || kind === "warn" ? "Refresh current location" : "Try getting location again");
+        }
+        function locFound() {
+          const approx = hereAcc && hereAcc > 1000;
+          locState(approx ? "warn" : "ok", "📍 " + hereLabel + (hereAcc ? " · " + fmtAcc(hereAcc) : "") + (approx ? " (approximate)" : ""));
+        }
+        const LOC_ERR = {
+          1: ["denied", "Location permission band hai · Location access is blocked. Allow it in the browser settings, or type a start place."],
+          2: ["err", "Device ki location nahi mili · Your device couldn't find its location (GPS / Wi-Fi off?). Type a start place."],
+          3: ["err", "Location mein der ho gayi · Getting your location timed out. Try again, or type a start place."],
+        };
+        async function placeName(p) {
+          // Rounded to ~100 m before it leaves the browser (the server logs no query strings).
+          try {
+            const r = await fetch("/geo/reverse?lat=" + p[0].toFixed(3) + "&lon=" + p[1].toFixed(3));
+            const j = r.ok ? await r.json() : null;
+            return j && j.ok ? String(j.short || j.display || "").slice(0, 80) : "";
+          } catch (e) { return ""; }
+        }
+        function setHere(el) { el.value = hereLabel; el.dataset.here = "1"; el.classList.add("is-here"); }
+        function clearHere(el) { delete el.dataset.here; el.classList.remove("is-here"); }
+        const fieldPoint = (el) => (el.dataset.here === "1" && here ? here : null);
+        function forgetHere() {
+          here = null; hereAcc = null; hereLabel = ""; locP = null;
+          [fromEl, toEl].forEach(el => { if (el.dataset.here === "1") { el.value = ""; clearHere(el); } });
+          locState(null); syncClear();
+        }
+        // "My location" goes into From only when the user hasn't typed a start place.
+        function showHereInputs(force) {
+          if (!here) return;
+          [fromEl, toEl].forEach(el => { if (el.dataset.here === "1") el.value = hereLabel; });
+          if (force || (!fromEl.value.trim() && toEl.dataset.here !== "1")) setHere(fromEl);
+          syncClear();
+        }
+        function showHereOnMap(force) {
+          if (!here || !eng || (last && !force)) return;     // a route is on screen: leave it
+          eng.resize(); eng.clear();
+          if (hereAcc && eng.circle) eng.circle(here, hereAcc);
+          eng.marker("here", here, "You are here");
+          eng.view(here, hereAcc > 3000 ? 11 : hereAcc > 400 ? 14 : 16);
+        }
+        function locate(opts) {
+          opts = opts || {};
+          if (locP && !opts.fresh) return locP;
+          // Automatic fixes report in the location bar only, so they never overwrite a
+          // newer status line (e.g. a validation message) when they finish late.
+          const status = opts.auto ? () => {} : setStatus;
+          const p0 = new Promise((resolve) => {
+            const done = (p) => { if (locP === p0) locP = null; resolve(p); };
+            if (!window.isSecureContext) {
+              locState("err", "Location ke liye HTTPS chahiye · Location needs a secure (HTTPS) page. Type a start place.");
+              status("Location needs HTTPS · start location likhiye", "warn"); return done(null);
+            }
+            if (!navigator.geolocation) {
+              locState("err", "Yeh browser location nahi deta · This browser can't share location. Type a start place.");
+              status("Location not supported · start location likhiye", "warn"); return done(null);
+            }
+            locState("busy", "Location mil rahi hai… · Getting your location");
+            status("Location permission… · Allow location access");
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+              const c = (pos && pos.coords) || {};
+              const lat = Number(c.latitude), lon = Number(c.longitude);
+              if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) {
+                here = null;
+                locState("err", "Galat location mili · The device reported an invalid position. Type a start place.");
+                status("Invalid location · start location likhiye", "warn"); return done(null);
+              }
+              const p = [lat, lon];
+              here = p; hereAcc = isFinite(c.accuracy) && c.accuracy > 0 ? Number(c.accuracy) : null; hereLabel = fmtPt(p);
+              status("📍 Location mil gayi · Location found", "ok");
+              showHereInputs(opts.force); locFound();
+              done(p);                                      // routing can start; the name follows
+              Promise.resolve(ensureMap()).then(() => showHereOnMap(opts.force));
+              const name = await placeName(p);
+              if (here !== p || !name) return;              // closed / refreshed meanwhile, or no name
+              hereLabel = name; showHereInputs(false); locFound();
             }, (err) => {
-              setStatus(err && err.code === 1
-                ? "Location permission denied · start location type karein"
-                : "Location nahi mili · type a start location", "warn");
-              resolve(null);
-            }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+              const e = LOC_ERR[err && err.code] || LOC_ERR[2];
+              locState(e[0], e[1]);
+              status(err && err.code === 1 ? "Location permission denied · start location type karein"
+                : err && err.code === 3 ? "Location timed out · start location type karein"
+                : "Location nahi mili · start location type karein", "warn");
+              done(null);
+            }, { enableHighAccuracy: true, timeout: 15000, maximumAge: opts.fresh ? 0 : 30000 });
           });
+          locP = p0;
+          return p0;
+        }
+        function autoLocate() {
+          if (win.hidden) return;
+          if (here) { showHereInputs(false); return; }
+          if (locP) return;
+          if (fromEl.value.trim() && fromEl.dataset.here !== "1") return;    // an explicit start place: don't ask
+          locate({ auto: true });
+        }
+        function markBad(el, on) {
+          const f = el.closest(".mp-field");
+          if (f) f.classList.toggle("bad", !!on);
+          if (on) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+        }
+        function syncClear() {
+          document.querySelectorAll("#mpForm [data-clear]").forEach(b => { b.hidden = !$(b.dataset.clear).value; });
         }
 
         function draw(r) {
@@ -10152,7 +10440,8 @@ def create_app() -> FastAPI:
 
         function summarize(r) {
           routesEl.textContent = "";
-          const src = (r && r.source && r.source.label) || (fromEl.value.trim() || (here ? "My location" : "Current location"));
+          const usedHere = r && r.source && r.source.label === "Your location";
+          const src = usedHere ? "📍 " + (hereLabel || "My location") : (r && r.source && r.source.label) || (fromEl.value.trim() || (here ? "My location" : "Current location"));
           const dst = (r && r.target && r.target.label) || toEl.value.trim();
           tripEl.textContent = src + " → " + dst;
           const small = document.createElement("small");
@@ -10181,17 +10470,35 @@ def create_app() -> FastAPI:
 
         async function route(opts) {
           opts = opts || {};
-          if (opts.source !== undefined) fromEl.value = opts.source || "";
-          if (opts.destination !== undefined) toEl.value = opts.destination || "";
+          // Places given explicitly (typed, spoken, deep link) are never replaced by "my location".
+          if (opts.source !== undefined) { fromEl.value = opts.source || ""; clearHere(fromEl); }
+          if (opts.destination !== undefined) { toEl.value = opts.destination || ""; clearHere(toEl); }
           if (opts.mode) setMode(opts.mode);
+          syncClear(); markBad(fromEl, false); markBad(toEl, false);
           tw.open();
           await ensureMap();
-          const dest = toEl.value.trim(), origin = fromEl.value.trim();
-          if (!dest) { setStatus("Destination likhiye · Enter a destination", "warn"); toEl.focus(); return null; }
-          let point = null;
-          if (!origin) point = here || await locate();
+          const dPt = fieldPoint(toEl), oPt = fieldPoint(fromEl);
+          const dest = dPt ? fmtPt(dPt) : toEl.value.trim();
+          const origin = oPt ? "" : fromEl.value.trim();
+          if (!dest) { setStatus("Destination likhiye · Enter a destination", "warn"); markBad(toEl, true); toEl.focus(); return null; }
+          for (const [el, v] of [[toEl, dest], [fromEl, origin]]) {
+            if (parseCoords(v) === false) {
+              setStatus("Coordinates galat hain · Use latitude (−90…90), longitude (−180…180)", "warn");
+              markBad(el, true); el.focus(); return null;
+            }
+            if (v && v.length < 2) { setStatus("Poora naam likhiye · Enter a longer place name", "warn"); markBad(el, true); el.focus(); return null; }
+          }
+          if (origin && origin.toLowerCase() === dest.toLowerCase()) {
+            setStatus("Start aur destination ek hi hain · Start and destination are the same", "warn"); markBad(toEl, true); toEl.focus(); return null;
+          }
+          let point = oPt;
+          if (!origin && !point) {
+            point = here || await locate();
+            if (point && !fromEl.value.trim()) setHere(fromEl);
+            syncClear();
+          }
           setStatus("Route dhoondh rahi hoon… · Finding route");
-          goBtn.disabled = true; selected = 0;
+          goBtn.disabled = true; goBtn.classList.add("busy"); goBtn.setAttribute("aria-busy", "true"); selected = 0;
           let r = null;
           try {
             const res = await fetch("/maps/route", {
@@ -10203,7 +10510,7 @@ def create_app() -> FastAPI:
             r = j && j.status ? j : null;
             if (res.status === 429) { setStatus("Bahut zyada requests · Too many requests, wait a moment", "warn"); }
           } catch (e) { r = null; }
-          goBtn.disabled = false;
+          goBtn.disabled = false; goBtn.classList.remove("busy"); goBtn.removeAttribute("aria-busy");
           last = r;
           const fbOrigin = origin || (point ? point[0].toFixed(5) + "," + point[1].toFixed(5) : "");
           setLinks((r && r.google_url) || gmapsDir(fbOrigin, dest, mode, false),
@@ -10222,10 +10529,9 @@ def create_app() -> FastAPI:
           await ensureMap();
           const p = here || await locate();
           if (!p || !eng) return;
-          eng.clear();
-          eng.marker("here", p, "You are here");
-          eng.view(p, 15);
-          tripEl.textContent = "📍 You are here";
+          last = null;
+          showHereOnMap(true);
+          tripEl.textContent = "📍 You are here" + (hereAcc ? " (" + fmtAcc(hereAcc) + ")" : "");
           routesEl.textContent = "";
           note("Your location is shown only in this browser and is not saved.", "");
           setLinks("https://www.google.com/maps/search/?" + new URLSearchParams({ api: "1", query: p[0].toFixed(5) + "," + p[1].toFixed(5) }).toString(), null);
@@ -10268,11 +10574,68 @@ def create_app() -> FastAPI:
         if (window.visualViewport) window.visualViewport.addEventListener("resize", scheduleRefit);
 
         $("mpForm").addEventListener("submit", (e) => { e.preventDefault(); route(); });
-        $("mpLocate").addEventListener("click", async () => {
-          fromEl.value = "";
-          const p = await locate();
-          if (p && eng) { eng.clear(); eng.marker("here", p, "You are here"); eng.view(p, 14); }
-          if (p) fromEl.placeholder = "📍 My location";
+        // Current-location button and the refresh button: always a fresh fix.
+        async function useMyLocation() {
+          clearHere(fromEl); fromEl.value = ""; markBad(fromEl, false); syncClear();
+          if (toEl.dataset.here === "1") { toEl.value = ""; clearHere(toEl); }
+          const p = await locate({ fresh: true, force: true });
+          if (!p) { fromEl.focus({ preventScroll: true }); return; }
+          if (toEl.value.trim()) route(); else { last = null; showHereOnMap(true); }
+        }
+        locBtn.addEventListener("click", useMyLocation);
+        locRefresh.addEventListener("click", useMyLocation);
+        $("mpSwap").addEventListener("click", () => {
+          if (!fromEl.value.trim() && here) setHere(fromEl);      // empty start = my location: carry it over
+          const f = [fromEl.value, fromEl.dataset.here], t = [toEl.value, toEl.dataset.here];
+          fromEl.value = t[0]; toEl.value = f[0];
+          clearHere(fromEl); clearHere(toEl);
+          if (t[1] === "1") { fromEl.dataset.here = "1"; fromEl.classList.add("is-here"); }
+          if (f[1] === "1") { toEl.dataset.here = "1"; toEl.classList.add("is-here"); }
+          markBad(fromEl, false); markBad(toEl, false); syncClear();
+          const sw = $("mpSwap"); sw.classList.remove("spin"); void sw.offsetWidth; sw.classList.add("spin");
+          if (toEl.value.trim() && (fromEl.value.trim() || here)) route(); else toEl.focus({ preventScroll: true });
+        });
+        document.querySelectorAll("#mpForm [data-clear]").forEach(b => b.addEventListener("click", () => {
+          const el = $(b.dataset.clear);
+          el.value = ""; clearHere(el); markBad(el, false); syncClear(); el.focus();
+        }));
+        [fromEl, toEl].forEach(el => el.addEventListener("input", () => { clearHere(el); markBad(el, false); syncClear(); }));
+        fromEl.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" || e.isComposing) return;
+          e.preventDefault();
+          if (toEl.value.trim()) route(); else toEl.focus();
+        });
+        // Voice input for the destination (the browser's speech engine; Sara's own
+        // listening is paused meanwhile, as for notebook dictation).
+        const micBtn = $("mpMic");
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let dict = null;
+        const cleanSpoken = (t) => String(t || "").replace(/[.?!।]+$/u, "")
+          .replace(/^(mujhe|muje|i want to go to|take me to|go to|navigate to)\\s+/i, "")
+          .replace(/\\s+(jana hai|jaana hai|jana h|le chalo|chalna hai|jaana|jana)$/i, "").trim();
+        micBtn.addEventListener("click", () => {
+          if (!SR) { setStatus("Is browser mein voice input nahi hai · Voice input isn't supported here", "warn"); return; }
+          if (dict) { try { dict.stop(); } catch (e) {} return; }
+          if (window.saraVoice) window.saraVoice.pause();
+          window.noteDictating = true;
+          const ls = document.getElementById("langSelect");
+          let said = "";
+          dict = new SR();
+          dict.lang = (ls && ls.value) || "en-IN"; dict.interimResults = false; dict.maxAlternatives = 1;
+          micBtn.classList.add("on"); micBtn.setAttribute("aria-pressed", "true");
+          setStatus("Boliye: kahan jana hai? · Say the destination");
+          dict.onresult = (e) => { said = cleanSpoken(e.results[0][0].transcript); };
+          dict.onerror = (e) => {
+            if (e.error === "not-allowed" || e.error === "service-not-allowed") setStatus("Mic permission band hai · Microphone is blocked", "warn");
+          };
+          dict.onend = () => {
+            dict = null; window.noteDictating = false;
+            micBtn.classList.remove("on"); micBtn.setAttribute("aria-pressed", "false");
+            if (window.saraVoice) window.saraVoice.resume();
+            if (said) { toEl.value = said.slice(0, 120); clearHere(toEl); syncClear(); route(); }
+            else setStatus("", "");
+          };
+          try { dict.start(); } catch (e) { dict.onend(); }
         });
         document.querySelectorAll("#mpModes [data-mode]").forEach(b => b.addEventListener("click", () => {
           setMode(b.dataset.mode);
@@ -10620,7 +10983,7 @@ def create_app() -> FastAPI:
         window.saraChatHook = (kind, text) => {
           if (kind === "user") { add("user", text); if (active && screen !== "chat" && (!mapsWin || mapsWin.hidden)) show("chat"); }
           else if (kind === "thinking") setTyping(true);
-          else if (kind === "reply") add("sara", text);
+          else if (kind === "reply") { if (!window.saraReplaying) add("sara", text); }
           else if (kind === "error") add("sara", text, true);
           else if (kind === "done") setTyping(false);
         };
@@ -11854,9 +12217,10 @@ def create_app() -> FastAPI:
             }
           } catch (e) { if (!where) placeEl.textContent = "Offline"; }
         })();
-        // Precise position from the browser (Wi-Fi / GPS), kept up to date.
+        // Precise position from the browser (Wi-Fi / GPS): one fix when the page
+        // loads. No continuous tracking (it used to be watchPosition).
         if (navigator.geolocation) {
-          navigator.geolocation.watchPosition(preciseFix, () => {},
+          navigator.geolocation.getCurrentPosition(preciseFix, () => {},
             { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
         }
 

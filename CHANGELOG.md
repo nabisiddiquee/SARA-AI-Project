@@ -7,6 +7,86 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-11-30
 
+### 06:05 PM: Automatic current location, new map inputs, login loader (branch `feature/maps-location-login`)
+- **New: Maps finds your location when it opens.** It asks the browser for
+  permission if needed, shows a loader, then puts **your location** in
+  From (as an address, e.g. "Sector 18, Noida") with its accuracy
+  ("±18 m", or "(approximate)" if worse than 1 km), and shows a marker with
+  an accuracy circle. A ↻ button gets a fresh fix.
+  - "Mujhe Patna jana hai" routes from your current location to Patna.
+    "Noida se Patna jana hai" uses Noida, and SARA doesn't even ask for your
+    location. Places you type or say are never overwritten.
+  - Clear messages for **permission denied**, **timeout**, **GPS
+    unavailable**, **unsupported browser** and **non-HTTPS**, each with a
+    retry and a manual start place. An invalid position from the device
+    (out of range, or 0,0) is rejected, never shown.
+  - **Privacy:** one fix per request (no tracking), kept only in this
+    browser tab's memory and dropped when Maps closes. The address lookup
+    gets coordinates rounded to ~100 m and goes through the existing
+    rate-limited OpenStreetMap Nominatim lookup; the server keeps no
+    coordinates in logs. SARA never swaps your GPS position for an IP-based
+    guess. If no address is found, it shows the coordinates.
+- **New: map input controls.** From/To fields with green/red markers, a
+  current-location button, a swap button (it also swaps "my location"),
+  clear (×) buttons, voice input for the destination, loading spinners,
+  validation (empty, too short, same place, out-of-range coordinates such
+  as "123, 456"), Enter to move from From to To and then to search,
+  compact travel modes, and a "Get directions" button that stays visible.
+  Typed coordinates ("28.6139, 77.2090") work as places. Touch targets are
+  44px on phones, there's no sideways scrolling, and light/dark themes work.
+- **Checked and unchanged:** `Permissions-Policy: geolocation=(self)`, the
+  HTTPS requirement, high accuracy with a 15s timeout (cached position ≤30s
+  for automatic fixes, always fresh for the buttons), and lat/lon order in
+  both the Google Maps and Leaflet engines. Routes still come from **OSRM**.
+  No Google Places or Routes API is used.
+- **New: PIN login loader.** "Authenticating…" with a spinner and progress
+  bar, no double submissions, a "Server is waking up…" note when a sleeping
+  Render instance is slow, error messages and a fresh Unlock button after a
+  wrong PIN, a show/hide PIN button, `enterkeyhint="go"` for phone
+  keyboards, and the dashboard's light/dark theme. No artificial delay.
+  Minimum PIN length, rate limiting, lockout and the secure HttpOnly
+  cookie are unchanged.
+- **Changed: the dashboard's date/location HUD no longer tracks you.** It
+  used `watchPosition` (continuous updates while SARA was open); it now takes
+  **one** location fix when the page loads.
+- **Fixed: old AI replies reappeared in the phone chat.** On every page load
+  the event feed replays recent events, and each old AI reply was added to
+  Chat as a new message. Replayed history is now ignored by the phone chat.
+  Desktop's AI Output panel is unchanged.
+- **Tests:** new unit tests for typed coordinates; a new Playwright module
+  (`tests/e2e/test_maps_location_login_e2e.py`, Chromium + WebKit) covers
+  everything above. Not tested on a physical phone.
+
+### 08:21 PM: Browser-test reliability (same branch)
+Root causes of intermittent failures, fixed in the test setup:
+- **Shared server events:** `events.py` keeps one list for the whole pytest
+  process, shared by every module's test server, and a page that loads
+  replays it. Events from earlier tests reached later pages. The list is now
+  cleared before each test (`tests/e2e/conftest.py`).
+- **Background noise:** Playwright's WebKit has a fake speech recognizer that
+  "hears" "Test". With Auto Mic on, pages in the old maps tests sent "Test" to
+  `/run` in a loop, and each one emitted an AI event. Every test page now
+  stubs the microphone and starts with geolocation "not granted".
+- **Unclosed browser contexts:** contexts were closed on a test's last line,
+  so a failing assertion left its page running for the rest of the module.
+  They are now always closed after each test, and a passing test that leaves
+  one open fails.
+- **Fixed sleeps:** all 28 fixed waits (150 ms to 1.2 s) were replaced with
+  waits on the real condition (map initialised, window open/closed, theme
+  applied, request sent, animation finished). Two real races this removed:
+  reading a validation message before `route()` had awaited the map, and
+  measuring a sheet's buttons mid slide-in animation (43.999px instead of 44).
+- **A hang:** Chromium can't run page scripts while a navigation is pending,
+  so a login test that held the POST open waited forever. Login loading is now
+  checked by recording, after SARA's own handler, whether each submit would
+  really have been sent.
+- **Results:** 448 unit tests passed (4 skipped); ruff clean; **216
+  Playwright tests passed, 0 failed** (Chromium + WebKit: 72 location/login,
+  96 app shell, 48 maps). The browser suite went from ~10 to ~3.5 minutes.
+- **Known:** the HUD's own address lookup sends the browser's coordinates
+  unrounded (existing behaviour, unchanged); only Maps' lookup is rounded to
+  ~100 m.
+
 ### 12:50 PM: Phone UI follows the light / dark theme
 - **Fixed:** the phone app shell now follows **Settings → Theme**. Home,
   Chat, Apps, Settings, the News/Camera/Logs sheets and the full-screen Maps

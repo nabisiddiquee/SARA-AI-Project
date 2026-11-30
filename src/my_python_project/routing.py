@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -239,14 +240,35 @@ _geo_lock = threading.Lock()
 _GEO_CACHE_MAX = 256
 
 
+_COORDS_RE = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
+
+
+def parse_coords(text: str) -> tuple[float, float] | None | bool:
+    """"28.5706, 77.3272" -> (lat, lon). False if it looks like coordinates but
+    is out of range (lat -90..90, lon -180..180); None if it isn't coordinates."""
+    m = _COORDS_RE.match(text or "")
+    if not m:
+        return None
+    lat, lon = float(m.group(1)), float(m.group(2))
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return False
+    return lat, lon
+
+
 def geocode(query: str) -> Place | None:
     """Best match for a place name, or None. Cached; respects Nominatim's
-    1 request/second policy (shared with geo.reverse)."""
+    1 request/second policy (shared with geo.reverse). Typed coordinates
+    ("28.5706, 77.3272") are used as they are, with no lookup."""
     from .geo import nominatim_turn
 
     q = " ".join((query or "").split())[: navigation.MAX_PLACE_CHARS]
     if not q:
         return None
+    pt = parse_coords(q)
+    if pt is False:
+        return None                       # "123, 456": not a real place
+    if pt:
+        return Place(f"{pt[0]:.5f}, {pt[1]:.5f}", pt[0], pt[1])
     key = q.lower()
     with _geo_lock:
         if key in _geo_cache:
