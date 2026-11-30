@@ -69,6 +69,19 @@ GOOGLE_STUB = """
   }, 10);
 })();
 """
+# Deterministic defaults for every page (tests can override both via init_js):
+# * WebKit's test build ships a fake speech recognizer that "hears" "Test"; with Auto
+#   Mic on, every page sent "Test" to /run over and over, and each one emitted a
+#   server event that other tests' pages then received.
+# * Geolocation reports "permission not granted", like a browser before the user allows it.
+DEFAULT_INIT = """
+class SaraQuietMic { start() {} stop() {} abort() {} }
+window.SpeechRecognition = SaraQuietMic; window.webkitSpeechRecognition = SaraQuietMic;
+Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+  getCurrentPosition(ok, err) { setTimeout(() => err && err({ code: 1, message: 'User denied Geolocation' }), 0); },
+  watchPosition(ok, err) { setTimeout(() => err && err({ code: 1, message: 'User denied Geolocation' }), 0); return 0; },
+  clearWatch() {} } });
+"""
 PNG_1PX = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
                         "1f15c4890000000d4944415478da63f8cfc0f01f0005000201a1f3a5c50000000049454e44ae426082")
 
@@ -160,6 +173,7 @@ def _page(browser, base_url, auth_state, w, h, *, mobile=None, path="/sara", ini
     ctx = browser.new_context(**opts)
     profile = json.dumps({"name": "E2E", "gender": "male", "runId": run_id})
     ctx.add_init_script(f"localStorage.setItem('saraProfile', {json.dumps(profile)})")
+    ctx.add_init_script(DEFAULT_INIT)
     if init_js:
         ctx.add_init_script(init_js)
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.fulfill(body=PNG_1PX, content_type="image/png"))
@@ -168,7 +182,8 @@ def _page(browser, base_url, auth_state, w, h, *, mobile=None, path="/sara", ini
     ctx.route("**/tts?*", lambda r: r.fulfill(status=503, body=""))
     page = ctx.new_page()
     page.goto(base_url + path)
-    page.wait_for_timeout(1200)
+    # Ready = page loaded and the dashboard script ran (maps + phone shell set up).
+    page.wait_for_function("document.readyState === 'complete' && !!window.mapsBox && !!window.saraApp")
     return page
 
 
@@ -222,7 +237,7 @@ def test_mobile_header_and_menu(browser, base_url, auth_state, w, h):
     page.keyboard.press("Escape")
     page.click("#mMenuBtn")
     page.click(".m-nav-list [data-nav=maps]")
-    page.wait_for_timeout(600)
+    page.wait_for_function("!mapsWin.hidden && !!mapsWin.dataset.engine")
     win = page.locator("#mapsWin").bounding_box()
     page.context.close()
     # Tablets show the map as a floating window (phones: full screen, see test_mobile_app_e2e.py).
@@ -309,7 +324,7 @@ def test_voice_command_opens_fullscreen_map_on_phone(browser, base_url, auth_sta
     page = _page(browser, base_url, auth_state, w, h)
     _type_command(page, "Mujhe Noida se Patna jana hai")
     page.wait_for_selector("#mpRoutes .mp-route", timeout=20000)
-    page.wait_for_timeout(500)
+    page.wait_for_function("document.querySelectorAll('#mpMap .mp-pin').length === 2")
     win = page.locator("#mapsWin").bounding_box()
     mp = page.locator("#mpMap").bounding_box()
     btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpBack", "#mpLocFab")]
@@ -331,7 +346,11 @@ def test_landscape_map_layout_and_orientation_change(browser, base_url, auth_sta
     page = _page(browser, base_url, auth_state, 390, 844, path="/sara#maps?from=Noida&to=Patna&mode=driving")
     page.wait_for_selector("#mpRoutes .mp-route", timeout=20000)
     page.set_viewport_size({"width": 844, "height": 390})        # rotate to landscape
-    page.wait_for_timeout(800)
+    # The map re-fits after rotation (debounced): wait until it has the landscape size
+    # and both pins are back inside it.
+    page.wait_for_function("""() => { const m = mpMap.getBoundingClientRect(), pins = [...document.querySelectorAll('#mpMap .mp-pin')];
+      return innerWidth === 844 && m.width >= 400 && pins.length === 2 &&
+        pins.every(p => { const r = p.getBoundingClientRect(); return r.x >= m.x - 1 && r.x <= m.x + m.width; }); }""")
     mp = page.locator("#mpMap").bounding_box()
     btns = [page.locator(s).bounding_box() for s in ("#mpGoogle", "#mpNav", "#mpBack", "#mpLocFab")]
     pins = page.eval_on_selector_all("#mpMap .mp-pin", "els => els.map(e => e.getBoundingClientRect())")
@@ -347,10 +366,10 @@ def test_landscape_map_layout_and_orientation_change(browser, base_url, auth_sta
 def test_location_permission_denied(browser, base_url, auth_state):
     page = _page(browser, base_url, auth_state, 390, 844)
     page.evaluate("window.mapsBox.open()")
-    page.wait_for_timeout(500)
+    page.wait_for_function("!mapsWin.hidden && !!mapsWin.dataset.engine")
     page.evaluate("() => { navigator.geolocation.getCurrentPosition = (ok, err) => err({code: 1, message: 'denied'}); }")
     page.click("#mpLocate")
-    page.wait_for_timeout(300)
+    page.wait_for_function("mpStatus.textContent.includes('denied')")
     status = page.locator("#mpStatus").text_content()
     page.context.close()
     assert "denied" in status
@@ -362,7 +381,7 @@ def test_google_maps_engine(browser, base_url, auth_state):
         page = _page(browser, base_url, auth_state, 1440, 900, mobile=False,
                      path="/sara#maps?from=Noida&to=Patna&mode=driving")
         page.wait_for_selector("#mpRoutes .mp-route", timeout=20000)
-        page.wait_for_timeout(400)
+        page.wait_for_function("window.__gcalls && window.__gcalls.fits >= 1 && window.__gcalls.lines >= 3")
         calls = page.evaluate("window.__gcalls")
         engine = page.evaluate("mapsWin.dataset.engine")
         page.context.close()

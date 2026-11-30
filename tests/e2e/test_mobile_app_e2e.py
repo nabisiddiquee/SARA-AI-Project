@@ -89,6 +89,13 @@ OFFSCREEN_JS = """(root) => {
 }"""
 
 
+def _settled(page, sel):
+    """Wait until `sel` is shown and its opening animation has finished. Sizes measured
+    mid-animation go through the transform maths and come out a hair off (43.999px)."""
+    page.wait_for_function("""s => { const el = document.querySelector(s);
+      return el && !el.hidden && el.getAnimations().every(a => a.playState !== 'running'); }""", arg=sel)
+
+
 def _no_overlap(boxes):
     for i, (na, a) in enumerate(boxes):
         for nb, b in boxes[i + 1:]:
@@ -156,7 +163,7 @@ def test_bottom_tabs_switch_screens_and_maps_back_returns(browser, base_url, aut
     page.click("#mNavApps")
     assert cur() == ["apps", "mNavApps"] and page.locator(".m-apps-grid").is_visible()
     page.click("#mNavMaps")
-    page.wait_for_timeout(500)
+    page.wait_for_function("!mapsWin.hidden && !!mapsWin.dataset.engine")
     win = _box(page, "#mapsWin")
     assert win["x"] <= 1 and win["y"] <= 1 and win["width"] >= 389 and win["height"] >= 843
     assert page.evaluate("document.querySelector('.m-tab[aria-current=page]').id") == "mNavMaps"
@@ -206,7 +213,7 @@ def test_chat_persists_in_session_and_clears(browser, base_url, auth_state):
     page.press("#mChatInput", "Enter")
     page.wait_for_selector("#mMsgs .m-msg.sara:not(.typing)", timeout=10000)
     page.reload()
-    page.wait_for_timeout(800)
+    page.wait_for_function("document.readyState === 'complete' && !!window.saraApp")
     page.click("#mNavChat")
     kept = page.locator("#mMsgs .m-msg").count()
     page.click("#mChatClear")
@@ -228,12 +235,12 @@ def test_virtual_keyboard_shrinks_shell_and_hides_tabs(browser, base_url, auth_s
     page.click("#mNavChat")
     page.focus("#mChatInput")
     page.evaluate("__vvH = 480; __vv.dispatchEvent(new Event('resize'))")
-    page.wait_for_timeout(150)
+    page.wait_for_function("getComputedStyle(document.querySelector('.m-tabbar')).display === 'none'")
     kb = page.evaluate("document.documentElement.classList.contains('m-kb')")
     tabs_hidden = page.locator(".m-tabbar").is_hidden()
     bar = _box(page, "#mChatForm")
     page.evaluate("document.activeElement.blur(); __vvH = 0; __vv.dispatchEvent(new Event('resize'))")
-    page.wait_for_timeout(150)
+    page.wait_for_function("getComputedStyle(document.querySelector('.m-tabbar')).display !== 'none'")
     after = page.evaluate("document.documentElement.classList.contains('m-kb')")
     page.context.close()
     assert kb and tabs_hidden
@@ -267,6 +274,7 @@ def test_mic_buttons_drive_existing_voice_engine(browser, base_url, auth_state):
 def test_settings_sheet_holds_existing_controls(browser, base_url, auth_state):
     page = _phone(browser, base_url, auth_state)
     page.click("#mTopSettings")
+    _settled(page, "#mSheetSettings")
     sheet = page.locator("#mSheetSettings")
     assert sheet.is_visible()
     for sel in ("#voiceToggle", "#themeToggle", "#autoMicToggle", "#mapsBtn", "#langSelect", "#replyLangSelect", "#mSetProfile", "a[href='/logout']"):
@@ -292,12 +300,12 @@ def test_phone_follows_light_and_dark_theme(browser, base_url, auth_state):
     dark_tabs = lum(bg(".m-tabbar"))
     page.click("#mTopSettings")
     page.click("#mSheetSettings #themeToggle")                        # the existing theme button
-    page.wait_for_timeout(200)
+    page.wait_for_function("document.documentElement.dataset.theme === 'light'")
     theme = page.evaluate("[document.documentElement.dataset.theme, localStorage.getItem('theme')]")
     light = {s: lum(bg(s)) for s in (".m-tabbar", "#mSheetSettings", ".m-top")}
     page.click("#mSheetSettings [data-msheet-close]")
     page.click("#mNavMaps")
-    page.wait_for_timeout(400)
+    page.wait_for_function("!mapsWin.hidden && !!mapsWin.dataset.engine")
     maps_light = lum(bg("#mapsWin"))
     text = page.evaluate("getComputedStyle(document.querySelector('#mpTrip')).color")
     page.click("#mpBack")
@@ -306,7 +314,7 @@ def test_phone_follows_light_and_dark_theme(browser, base_url, auth_state):
     calc = lum(bg("#calcWin"))                                         # tool windows keep their dark design
     page.click("#calcWin .tw-x")
     page.reload()
-    page.wait_for_timeout(800)
+    page.wait_for_function("document.readyState === 'complete' && !!window.saraApp")
     kept = page.evaluate("document.documentElement.dataset.theme")
     page.context.close()
     assert dark_tabs < 60 and theme == ["light", "light"], (dark_tabs, theme)
@@ -321,12 +329,14 @@ def test_apps_open_tool_windows_full_screen(browser, base_url, auth_state, app, 
     page = _phone(browser, base_url, auth_state, 360, 800)
     page.click("#mNavApps")
     page.click(f"#mScreenApps [data-app={app}]")
-    page.wait_for_timeout(500)
+    # Open, and its opening animation finished (it scales the window while it runs).
+    page.wait_for_function("""w => { const el = document.querySelector(w);
+      return el && !el.hidden && el.getAnimations().every(a => a.playState !== 'running'); }""", arg=win)
     box = _box(page, win)
     close = _box(page, win + " .tw-x")
     sw = page.evaluate("document.documentElement.scrollWidth")
     page.click(win + " .tw-x")
-    page.wait_for_timeout(200)
+    page.wait_for_selector(win, state="hidden")
     closed = page.locator(win).is_hidden()
     page.context.close()
     assert box["x"] <= 1 and box["y"] <= 1 and box["width"] >= 359 and box["height"] >= 799, box
@@ -351,6 +361,7 @@ def test_apps_open_sheets_with_original_panels(browser, base_url, auth_state, ap
     page = _phone(browser, base_url, auth_state, 360, 800)
     page.click("#mNavApps")
     page.click(f"#mScreenApps [data-app={app}]")
+    _settled(page, sheet)
     vis = page.locator(f"{sheet} {inner}").is_visible()
     r = page.evaluate(OFFSCREEN_JS, sheet)
     page.click(f"{sheet} [data-msheet-close]")
@@ -402,7 +413,7 @@ def test_orientation_change_keeps_shell_and_closed_map_hidden(browser, base_url,
     page.wait_for_selector("#mMsgs .m-msg.sara:not(.typing)", timeout=10000)
     for w, h in ((844, 390), (390, 844), (932, 430)):
         page.set_viewport_size({"width": w, "height": h})
-        page.wait_for_timeout(300)
+        page.wait_for_function("([w, h]) => innerWidth === w && innerHeight === h", arg=[w, h])
         r = page.evaluate("({app: getComputedStyle(mApp).display, map: getComputedStyle(mapsWin).display, screen: document.documentElement.dataset.mscreen, msgs: document.querySelectorAll('#mMsgs .m-msg').length, sw: document.documentElement.scrollWidth})")
         tabs = _box(page, ".m-tabbar")
         assert r["app"] == "flex" and r["map"] == "none", (w, r)               # regression: map stayed open in landscape
@@ -418,7 +429,7 @@ def test_leaving_phone_size_restores_desktop_panels(browser, base_url, auth_stat
     page = _phone(browser, base_url, auth_state, 390, 844)
     assert page.locator("#mCameraSlot #feedPanel").count() == 1
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.wait_for_timeout(400)
+    page.wait_for_function("innerWidth === 1440 && getComputedStyle(mApp).display === 'none'")
     r = page.evaluate("""({ app: getComputedStyle(mApp).display, feed: !!document.querySelector('#mainPanel #feedPanel'),
       media: !!document.querySelector('.main-area #mediaPlayer'), news: !!document.querySelector('#controlsPanel .news-group'),
       logs: !!document.querySelector('.main-area .log-panel'), detect: !!document.querySelector('.main-area #detectBox'),
@@ -432,7 +443,7 @@ def test_leaving_phone_size_restores_desktop_panels(browser, base_url, auth_stat
 def test_desktop_and_tablet_keep_original_ui(browser, base_url, auth_state, w, h):
     page = _phone(browser, base_url, auth_state, w, h, mobile=False)
     page.evaluate("window.mapsBox.open()")
-    page.wait_for_timeout(400)
+    page.wait_for_function("!mapsWin.hidden && !!mapsWin.dataset.engine")
     r = page.evaluate("""({ app: getComputedStyle(mApp).display, sheets: [...document.querySelectorAll('.m-sheet')].map(s => getComputedStyle(s).display),
       back: getComputedStyle(mpBack).display, fab: getComputedStyle(mpLocFab).display, close: getComputedStyle(mpClose).display,
       dash: getComputedStyle(document.querySelector('.dashboard')).display })""")
@@ -457,7 +468,7 @@ def test_login_on_phone(browser, base_url, w, h):
     page.fill("input[name=pin]", PIN)
     page.click("button[type=submit]")
     page.wait_for_url("**/sara")
-    page.wait_for_timeout(600)
+    page.wait_for_function("document.readyState === 'complete' && getComputedStyle(mApp).display !== 'none'")
     shell = page.locator("#mApp").is_visible() or page.locator("#onboardOverlay").is_visible()
     ctx.close()
     assert shell

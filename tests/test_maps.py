@@ -556,3 +556,25 @@ def test_dashboard_has_mobile_navigation(client):
                    "100dvh", "env(safe-area-inset-bottom)", "window.gm_authFailure", "importLibrary"):
         assert needle in html, needle
     assert "maps.googleapis.com/maps/api/js?" in html and "loading: \"async\"" in html
+
+
+# --- typed coordinates --------------------------------------------------------------
+
+
+def test_geocode_accepts_typed_coordinates_without_lookup(monkeypatch):
+    monkeypatch.setattr(routing, "_http_json", lambda *a, **k: pytest.fail("no network for coordinates"))
+    p = routing.geocode("28.5706, 77.3272")
+    assert (p.lat, p.lon) == (28.5706, 77.3272) and p.label == "28.57060, 77.32720"
+    assert routing.geocode("-33.8688,151.2093").lon == 151.2093
+
+
+@pytest.mark.parametrize("bad", ["123.0, 77.3", "28.5, 200", "-91, 0"])
+def test_geocode_rejects_out_of_range_coordinates(monkeypatch, bad):
+    monkeypatch.setattr(routing, "_http_json", lambda *a, **k: pytest.fail("no network for coordinates"))
+    assert routing.parse_coords(bad) is False
+    assert routing.geocode(bad) is None
+
+
+def test_parse_coords_ignores_place_names():
+    assert routing.parse_coords("Patna") is None
+    assert routing.parse_coords("Sector 18, Noida") is None
