@@ -109,6 +109,12 @@ git-ignored `.env` (see `.env.example`).
 | `GOOGLE_MAPS_API_KEY` | none | Browser key for the Google Maps JavaScript API. Restrict it to this site (see "Google Maps setup") |
 | `SARA_GOOGLE_MAPS_DAILY_LIMIT` | `300` | Maximum Google map loads per UTC day, then OpenStreetMap. `0` turns Google off |
 | `GOOGLE_MAPS_MAP_ID` | none | Optional Google Cloud Map ID for custom map styling |
+| `GEMINI_API_KEY` | none | SARA Friend and camera Analyze. Free-tier Google AI Studio key. Stays on the server |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Friend model (stable, free tier, text + image). `GEMINI_VISION_MODEL` overrides the image model |
+| `SARA_FRIEND_DAILY_LIMIT` | `200` | Friend chat requests per UTC day for the whole server (`0` = no cap) |
+| `SARA_FRIEND_VISION_DAILY_LIMIT` | `30` | Photo analyses per UTC day |
+| `SARA_FRIEND_MAX_TOKENS` / `SARA_FRIEND_HISTORY_TURNS` | `700` / `12` | Reply length cap and conversation turns sent per request |
+| `SARA_FRIEND_COOLDOWN_MS` / `SARA_FRIEND_IDLE_SECONDS` | `1500` / `60` | Per-client cooldown between Friend requests; hands-free silence timeout |
 
 ## 4. Security model
 
@@ -322,6 +328,25 @@ for the current terms.
   every restart or redeploy.
 - **Acceptable use:** pinging your own service's health endpoint is normal use.
   Never point monitors at services you don't own.
+
+### SARA Friend (Gemini) costs and limits
+
+- Friend uses **only** Gemini. It never switches to Claude, OpenAI or any other
+  billable service, and camera Analyze sends one photo only when the user agrees.
+- With a **free-tier** key (no billing on the Google Cloud project) there are no
+  charges; requests beyond Google's free quota are refused and Friend says
+  "today's free AI quota is used up". **Actual charges depend on the Google
+  project's billing configuration:** if billing is enabled, usage may be billed.
+- Google does not publish one fixed free-tier table; see the limits for your
+  project in Google AI Studio. Free-tier prompts may be used by Google to
+  improve its products.
+- SARA's own caps: `SARA_FRIEND_DAILY_LIMIT` (200/day), `SARA_FRIEND_VISION_DAILY_LIMIT`
+  (30/day), 700 output tokens per reply, 12 turns of history, 1.5 s cooldown.
+- Speech uses the browser's built-in recognition and voices (free). Some
+  browsers (e.g. Firefox) have no speech recognition; text chat always works.
+- **Memory is kept in the user's browser**, not on the server. Render's free
+  filesystem is ephemeral, so server-side storage (e.g. SQLite) could not keep
+  memories across restarts anyway.
 
 ## 9. Troubleshooting
 

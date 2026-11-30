@@ -257,6 +257,39 @@ ChatGPT still works as an alternative (`OPENAI_API_KEY`, `AI_PROVIDER=openai`).
 Without a working key, Sara answers with Ollama; without either, the other
 commands keep working.
 
+## SARA Friend: AI companion (Gemini, free tier)
+
+**Friend** (💖 in the header, or the Friend tab on phones) is a conversational
+companion: casual chat, stories, jokes, original shayari / nazm / ghazal / song
+lyrics, games (riddles, quiz, antakshari) and trip planning, in English, Hindi,
+Urdu (right-to-left), Hinglish and Roman Urdu, by text or voice.
+
+- **AI:** Google Gemini through the official `google-genai` SDK. Set
+  `GEMINI_API_KEY` (free key from https://aistudio.google.com/apikey). Default
+  model `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`). Friend never
+  falls back to Claude/OpenAI; without a key it says it isn't set up.
+- **Tools:** "Radio chalao", "Quran sunao", "Patna ka route dikhao", "Kal ka
+  weather kaisa hai?", "Aaj market ka kya haal hai?", "Ek note save kar do"
+  (asks first), camera commands. These run SARA's existing tools, decided from
+  your own words; the AI's text is never executed.
+- **Voice:** the browser's own speech recognition and voices (no paid speech
+  APIs). Tap the mic for one turn, hold for push-to-talk, or turn on Hands-free.
+  SARA never listens while she speaks; hands-free stops after a quiet minute,
+  and closing Friend or leaving the page stops the mic.
+- **Memory:** off / this session (default) / saved on this device (asks first).
+  Kept in the browser only; view, edit, delete or clear it in Friend settings.
+  Passwords, PINs, keys and exact locations are never saved.
+
+## Smart Camera
+
+"Camera open karo" / "Open camera" opens a visible camera screen (full screen
+on phones, a focused panel on desktop) using the browser camera. Commands:
+close, fullscreen, front / back / switch camera, "photo khicho", mirror,
+minimize, "home screen kholo". **Analyze** ("Mere samne kya hai?") sends one
+photo to Gemini only after you agree. Nothing is recorded or uploaded in the
+background; closing, minimizing (unless you choose "keep preview") or logging
+out stops the camera.
+
 ## Optional extras
 
 | Extra | Installs | Enables |
@@ -297,6 +330,11 @@ All optional; set in `.env` (git-ignored) or the real environment.
 | `SARA_INTENT_MODEL` | `1` | `0` = turn off the trained intent model |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | — | AI brain keys |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5` / `gpt-4o-mini` | override the model |
+| `GEMINI_API_KEY` | — | SARA Friend + camera Analyze (Google Gemini, free tier) |
+| `GEMINI_MODEL` / `GEMINI_VISION_MODEL` | `gemini-3.5-flash-lite` / same | Friend chat and image models |
+| `SARA_FRIEND_DAILY_LIMIT` / `SARA_FRIEND_VISION_DAILY_LIMIT` | `200` / `30` | Friend requests and photo analyses per day (whole server) |
+| `SARA_FRIEND_MAX_TOKENS` / `SARA_FRIEND_HISTORY_TURNS` | `700` / `12` | reply length cap; conversation turns sent |
+| `SARA_FRIEND_COOLDOWN_MS` / `SARA_FRIEND_IDLE_SECONDS` | `1500` / `60` | per-client cooldown; hands-free silence timeout |
 | `SARA_CITY` | — | default city for weather |
 | `SMTP_USER` / `SMTP_PASSWORD` | — | email account + App Password |
 | `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `465` | email server |

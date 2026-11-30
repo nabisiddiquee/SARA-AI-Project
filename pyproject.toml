@@ -57,6 +57,7 @@ bluetooth = [
 ]
 ai = [
   "anthropic>=0.40",
+  "google-genai>=1.0",
 ]
 chatgpt = [
   "openai>=1.0",

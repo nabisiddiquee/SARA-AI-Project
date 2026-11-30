@@ -668,7 +668,8 @@ def _cloud_blocked_feature(text: str) -> str | None:
 
 
 def dispatch_command(
-    text: str, *, camera_seconds: float = 10.0, web_ui: bool = False, reply_lang: str = ""
+    text: str, *, camera_seconds: float = 10.0, web_ui: bool = False, reply_lang: str = "",
+    allow_ai: bool = True,
 ) -> ActionResult:
     original = text.strip()
     # Reply language: the dashboard's "Sara ki bhasha" setting wins ("hi" /
@@ -1286,6 +1287,10 @@ def dispatch_command(
                 return ActionResult(ok=True, message=msg, kind="task")
 
     # Catch-all: hand off to the real AI brain (Claude).
+    if not allow_ai:
+        # SARA Friend's tool calls must never reach a billable AI provider.
+        msg = "Yeh kaam main abhi nahi kar sakti." if hi else "I can't do that one right now."
+        return ActionResult(ok=False, message=msg, kind="chat")
     from .ai import ask_ai
 
     res = ask_ai(original, lang=lang)
