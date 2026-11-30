@@ -116,6 +116,27 @@ def _login_html(*, error: bool = False, locked: bool = False, min_len: int = 0) 
     border: 1px solid #10b981; border-radius: 8px; color: #10b981; font-family: inherit; }}
   button:hover {{ background: rgba(16,185,129,0.25); box-shadow: 0 0 15px rgba(16,185,129,0.4); }}
   .err {{ min-height: 18px; margin-top: 12px; font-size: 11px; color: #ef4444; letter-spacing: 1px; }}
+  /* Phones: a full-height, thumb-friendly unlock screen (desktop unchanged). */
+  @media (max-width: 767px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {{
+    body {{ height: auto; min-height: 100vh; min-height: 100dvh;
+      padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+               max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      background: radial-gradient(120% 60% at 50% 0%, rgba(16,185,129,0.16), transparent 60%), #050b14; }}
+    .card {{ width: min(400px, 100%); padding: 32px 22px 26px; border-radius: 22px; }}
+    .card::before {{ content: ""; display: block; width: 76px; height: 76px; margin: 0 auto 18px; border-radius: 50%;
+      background: radial-gradient(circle at 34% 28%, #d1fae5 0%, #6ee7b7 10%, #10b981 30%, #0891b2 58%, #0c2d4d 85%);
+      box-shadow: 0 0 34px rgba(34,211,238,0.45), 0 0 70px rgba(16,185,129,0.25); }}
+    .title {{ font-size: 26px; letter-spacing: 5px; }}
+    .sub {{ font-size: 13px; letter-spacing: 1.5px; margin-bottom: 24px; color: #34d399; }}
+    input {{ height: 56px; font-size: 22px; border-radius: 14px; }}
+    button {{ min-height: 54px; margin-top: 14px; font-size: 15px; border-radius: 14px;
+      background: linear-gradient(135deg, #10b981, #22d3ee); color: #04121a; border: 0; }}
+    .err {{ font-size: 13px; }}
+  }}
+  @media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {{
+    .card {{ padding: 18px 22px; }} .card::before {{ width: 44px; height: 44px; margin-bottom: 8px; }}
+    .sub {{ margin-bottom: 12px; }}
+  }}
 </style></head>
 <body>
   <form class="card" method="post" action="/login">
@@ -892,7 +913,7 @@ def create_app() -> FastAPI:
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>SARA_TERMINAL_OS</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2250%22 fill=%22%2310b981%22/><text x=%2250%22 y=%2250%22 font-family=%22monospace%22 font-size=%2250%22 font-weight=%22bold%22 text-anchor=%22middle%22 dy=%22.3em%22 fill=%22%23050b14%22>S</text></svg>">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@700&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
@@ -4048,7 +4069,9 @@ def create_app() -> FastAPI:
       }
       /* Phone in landscape: controls on the left, map on the right. */
       @media (max-height: 500px) and (orientation: landscape) and (max-width: 1000px) {
-        .maps-win {
+        /* :not([hidden]) — "display: grid !important" used to beat [hidden], so the
+           closed map window stayed on screen on every landscape phone. */
+        .maps-win:not([hidden]) {
           inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important;
           border-radius: 0; display: grid !important;
           grid-template-columns: minmax(250px, 42%) minmax(0, 1fr);
@@ -4072,6 +4095,537 @@ def create_app() -> FastAPI:
         .maps-win .mp-routes { margin: 6px 0; } .maps-win .mp-route { padding: 6px 10px; }
       }
       .mp-canvas { position: absolute; inset: 0; }
+
+      /* ===================================================================== */
+      /* Phone app shell (v2). Phones in portrait (<= 767px) and phones in     */
+      /* landscape (short screens) get a native-app layout: Home / Chat / Maps */
+      /* / Apps with a bottom tab bar. Tablets and desktop never match these   */
+      /* queries, and every shell element is display:none outside them.        */
+      /* ===================================================================== */
+      #mApp, .m-sheet, .m-toast, .mp-back, .mp-locfab { display: none; }
+
+      @media (max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
+        :root {
+          --m-bg: #050b14; --m-bg2: #08121f;
+          --m-surface: rgba(17, 27, 46, 0.78); --m-surface-2: rgba(24, 37, 61, 0.9);
+          --m-line: rgba(148, 163, 184, 0.16); --m-line-2: rgba(148, 163, 184, 0.28);
+          --m-text: #e8eef7; --m-muted: #93a3b8; --m-dim: #64748b;
+          --m-accent: #10b981; --m-accent-2: #22d3ee;
+          --m-grad: linear-gradient(135deg, #10b981 0%, #22d3ee 100%);
+          --m-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+          --m-top-h: 56px; --m-tab-h: 60px;
+          --m-sat: env(safe-area-inset-top, 0px); --m-sab: env(safe-area-inset-bottom, 0px);
+          --m-sal: env(safe-area-inset-left, 0px); --m-sar: env(safe-area-inset-right, 0px);
+        }
+        :root[data-theme="light"] {
+          --m-bg: #eef3f9; --m-bg2: #e3ebf5;
+          --m-surface: rgba(255, 255, 255, 0.86); --m-surface-2: #ffffff;
+          --m-line: rgba(15, 23, 42, 0.1); --m-line-2: rgba(15, 23, 42, 0.18);
+          --m-text: #0f172a; --m-muted: #475569; --m-dim: #64748b;
+        }
+        html, body { height: 100%; overflow: hidden !important; overscroll-behavior: none; }
+        body { background: var(--m-bg) !important; }
+        .dashboard, .scanline-overlay, .m-nav, .m-nav-backdrop { display: none !important; }
+
+        /* --- Shell frame -------------------------------------------------- */
+        #mApp {
+          display: flex; flex-direction: column;
+          position: fixed; left: 0; right: 0; top: var(--m-vvt, 0px); z-index: 40;
+          height: 100vh; height: 100dvh; height: var(--m-vvh, 100dvh);
+          background:
+            radial-gradient(120% 60% at 50% -10%, rgba(16, 185, 129, 0.14), transparent 60%),
+            radial-gradient(90% 50% at 100% 100%, rgba(34, 211, 238, 0.08), transparent 60%),
+            var(--m-bg);
+          color: var(--m-text); font-family: var(--m-font); font-size: 15px; line-height: 1.45;
+          -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+        }
+        #mApp button, .m-sheet button { font-family: var(--m-font); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+        #mApp :focus-visible, .m-sheet :focus-visible, .maps-win :focus-visible { outline: 2px solid var(--m-accent-2); outline-offset: 2px; }
+
+        .m-top {
+          flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+          min-height: var(--m-top-h);
+          padding: var(--m-sat) max(12px, var(--m-sar)) 0 max(14px, var(--m-sal));
+          box-sizing: content-box;
+          border-bottom: 1px solid var(--m-line);
+          background: rgba(5, 11, 20, 0.72);
+          backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%);
+        }
+        :root[data-theme="light"] .m-top { background: rgba(255, 255, 255, 0.8); }
+        .m-brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; min-height: 44px; }
+        .m-logo {
+          flex: 0 0 auto; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
+          background: linear-gradient(145deg, rgba(16, 185, 129, 0.25), rgba(34, 211, 238, 0.12));
+          border: 1px solid rgba(52, 211, 153, 0.35); color: #34d399;
+          box-shadow: 0 0 18px rgba(16, 185, 129, 0.25);
+        }
+        .m-brand-txt { display: flex; flex-direction: column; min-width: 0; }
+        .m-brand-txt b { font-family: "Orbitron", var(--m-font); font-size: 16px; letter-spacing: 3px; line-height: 1.1; }
+        .m-brand-txt small { font-size: 11px; color: var(--m-muted); letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .m-status {
+          flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+          border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 1px;
+          color: #6ee7b7; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+        .m-status i { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
+        .m-status.off { color: #fca5a5; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.35); }
+        .m-status.off i { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+        .m-icon-btn {
+          flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center;
+          border-radius: 12px; border: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-text); cursor: pointer;
+        }
+        .m-icon-btn[hidden] { display: none; }
+        .m-icon-btn:active, .m-tab:active, .m-qcard:active, .m-acard:active { transform: scale(0.96); }
+        .m-icon-btn svg, .m-tab svg { width: 22px; height: 22px; }
+
+        .m-main { flex: 1 1 auto; min-height: 0; position: relative; }
+        .m-screen {
+          display: none; position: absolute; inset: 0; flex-direction: column;
+          overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+          padding: 0 max(16px, var(--m-sar)) 16px max(16px, var(--m-sal));
+        }
+        html:not([data-mscreen]) #mScreenHome, html[data-mscreen="home"] #mScreenHome,
+        html[data-mscreen="chat"] #mScreenChat, html[data-mscreen="apps"] #mScreenApps { display: flex; }
+
+        /* --- Bottom tab bar ------------------------------------------------ */
+        .m-tabbar {
+          flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr);
+          min-height: var(--m-tab-h); padding: 0 var(--m-sar) var(--m-sab) var(--m-sal); box-sizing: content-box;
+          border-top: 1px solid var(--m-line);
+          background: rgba(6, 12, 22, 0.88); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+        }
+        :root[data-theme="light"] .m-tabbar { background: rgba(255, 255, 255, 0.9); }
+        html.m-kb .m-tabbar { display: none; }
+        .m-tab {
+          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+          min-height: 44px; border: 0; background: none; color: var(--m-dim); font-size: 11px; font-weight: 600; letter-spacing: 0.2px; cursor: pointer; position: relative;
+        }
+        .m-tab .m-tab-ic { display: grid; place-items: center; width: 52px; height: 30px; border-radius: 999px; transition: background .2s, color .2s; }
+        .m-tab[aria-current="page"] { color: var(--m-text); }
+        .m-tab[aria-current="page"] .m-tab-ic { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+
+        /* --- Home ---------------------------------------------------------- */
+        .m-home { gap: 14px; padding-top: 10px; }
+        .m-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 4px; }
+        .m-orb {
+          --s: clamp(128px, 42vw, 200px); --c1: #34d399; --c2: #22d3ee;
+          position: relative; width: var(--s); height: var(--s); padding: 0; border: 0; border-radius: 50%;
+          background: none; cursor: pointer; flex: 0 0 auto;
+        }
+        .m-orb::before {
+          content: ""; position: absolute; inset: -14%; border-radius: 50%;
+          background: radial-gradient(circle, rgba(34, 211, 238, 0.28) 0%, rgba(16, 185, 129, 0.12) 40%, transparent 68%);
+          animation: mGlow 4s ease-in-out infinite;
+        }
+        .m-orb-ring { position: absolute; border-radius: 50%; pointer-events: none; }
+        .m-orb-ring.r1 { inset: 0; border: 1px dashed rgba(34, 211, 238, 0.35); animation: mSpin 24s linear infinite; }
+        .m-orb-ring.r2 { inset: 7%; border: 1.5px solid transparent; border-top-color: rgba(52, 211, 153, 0.85); border-right-color: rgba(52, 211, 153, 0.25); animation: mSpin 6s linear infinite; }
+        .m-orb-ring.r3 { inset: 16%; border: 1px solid rgba(34, 211, 238, 0.4); animation: mPing 3.2s ease-out infinite; }
+        .m-orb-core {
+          position: absolute; inset: 19%; border-radius: 50%; overflow: hidden;
+          background: radial-gradient(circle at 34% 28%, #d1fae5 0%, #6ee7b7 10%, #10b981 28%, #0891b2 55%, #0c2d4d 80%, #071426 100%);
+          box-shadow: 0 0 32px rgba(34, 211, 238, 0.45), 0 0 70px rgba(16, 185, 129, 0.25), inset 0 -12px 28px rgba(0, 0, 0, 0.55), inset 0 6px 16px rgba(255, 255, 255, 0.18);
+          animation: mBreath 4s ease-in-out infinite;
+        }
+        .m-orb-core::before {
+          content: ""; position: absolute; inset: -20%;
+          background: conic-gradient(from 0deg, transparent 0 60%, rgba(255, 255, 255, 0.28) 75%, transparent 90%);
+          animation: mSpin 7s linear infinite; mix-blend-mode: screen;
+        }
+        .m-orb-core::after {
+          content: ""; position: absolute; inset: 0; border-radius: 50%;
+          background: repeating-radial-gradient(circle at 50% 50%, transparent 0 9px, rgba(255, 255, 255, 0.06) 10px 11px);
+        }
+        .m-orb-wave { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+        .m-orb-wave i { width: 4px; height: 26%; border-radius: 3px; background: rgba(255, 255, 255, 0.92); box-shadow: 0 0 10px rgba(255, 255, 255, 0.7); animation: mWave 0.9s ease-in-out infinite; }
+        .m-orb-wave i:nth-child(2) { animation-delay: -.15s; } .m-orb-wave i:nth-child(3) { animation-delay: -.3s; }
+        .m-orb-wave i:nth-child(4) { animation-delay: -.45s; } .m-orb-wave i:nth-child(5) { animation-delay: -.6s; }
+        .m-orb[data-state="listening"] .m-orb-wave, .m-orb[data-state="speaking"] .m-orb-wave { opacity: 1; }
+        .m-orb[data-state="listening"] .m-orb-ring.r3 { animation-duration: 1.2s; border-color: rgba(34, 211, 238, 0.85); }
+        .m-orb[data-state="listening"] .m-orb-core { filter: hue-rotate(-20deg) saturate(1.2); }
+        .m-orb[data-state="thinking"] .m-orb-ring.r2 { animation-duration: 1.1s; border-top-color: #a78bfa; }
+        .m-orb[data-state="thinking"] .m-orb-core { filter: hue-rotate(60deg); }
+        .m-orb[data-state="speaking"] .m-orb-core { animation-duration: 1.2s; }
+        .m-orb-state {
+          display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: var(--m-muted);
+        }
+        .m-orb-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
+        .m-orb-state[data-state="listening"]::before { background: #22d3ee; box-shadow: 0 0 8px #22d3ee; }
+        .m-orb-state[data-state="thinking"]::before { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
+        .m-orb-state[data-state="speaking"]::before { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
+        @keyframes mSpin { to { transform: rotate(360deg); } }
+        @keyframes mPing { 0% { transform: scale(0.92); opacity: 0.9; } 100% { transform: scale(1.32); opacity: 0; } }
+        @keyframes mBreath { 50% { transform: scale(1.035); } }
+        @keyframes mGlow { 50% { opacity: 0.6; transform: scale(0.96); } }
+        @keyframes mWave { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1.25); } }
+
+        .m-hello { text-align: center; }
+        .m-hello h1 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -0.2px; color: var(--m-text); }
+        .m-hello h1 span { background: var(--m-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .m-hello p { margin: 2px 0 0; font-size: 14px; color: var(--m-muted); }
+
+        .m-composer { display: flex; gap: 10px; align-items: center; }
+        .m-field {
+          flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px;
+          height: 54px; padding: 0 5px 0 16px; border-radius: 18px;
+          background: var(--m-surface); border: 1px solid var(--m-line-2);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        }
+        .m-field:focus-within { border-color: rgba(34, 211, 238, 0.7); box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15); }
+        .m-field input {
+          flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: none; background: transparent;
+          color: var(--m-text); font-family: var(--m-font); font-size: 16px !important; padding: 0;
+        }
+        .m-field input::placeholder, .m-chat-bar textarea::placeholder { color: var(--m-dim); }
+        .m-send {
+          flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 14px; cursor: pointer;
+          background: var(--m-grad); color: #04121a; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+        }
+        .m-send svg { width: 20px; height: 20px; }
+        .m-send:disabled { opacity: 0.4; box-shadow: none; }
+        .m-mic {
+          flex: 0 0 56px; width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+          border: 1px solid rgba(34, 211, 238, 0.45); color: #a5f3fc;
+          background: radial-gradient(circle at 50% 35%, rgba(34, 211, 238, 0.28), rgba(8, 47, 73, 0.9));
+          box-shadow: 0 6px 22px rgba(34, 211, 238, 0.25);
+        }
+        .m-mic svg { width: 24px; height: 24px; }
+        .m-mic.on, .m-chat-mic.on { background: #22d3ee; color: #04121a; animation: mMicPulse 1.3s ease-out infinite; }
+        @keyframes mMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); } 100% { box-shadow: 0 0 0 16px rgba(34, 211, 238, 0); } }
+
+        .m-sec-head { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+        .m-sec-head h2 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.4px; color: var(--m-muted); text-transform: uppercase; }
+        .m-link { border: 0; background: none; color: #34d399; font-size: 13px; font-weight: 600; min-height: 44px; padding: 0 2px; cursor: pointer; }
+        .m-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .m-qcard {
+          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+          min-height: 82px; padding: 10px 4px; border-radius: 16px; cursor: pointer;
+          background: var(--m-surface); border: 1px solid var(--m-line); color: var(--m-text);
+          font-size: 12px; font-weight: 600; text-align: center;
+        }
+        .m-qcard > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .m-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto; }
+        .m-ic svg { width: 22px; height: 22px; }
+        .ic-weather { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
+        .ic-news { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
+        .ic-stocks { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; }
+        .ic-skills { background: rgba(250, 204, 21, 0.14); color: #fde047; }
+        .ic-quran { background: rgba(212, 175, 55, 0.16); color: #f2d27a; }
+        .ic-radio { background: rgba(244, 114, 182, 0.14); color: #f9a8d4; }
+        .ic-notes { background: rgba(167, 139, 250, 0.15); color: #c4b5fd; }
+        .ic-calc { background: rgba(251, 146, 60, 0.14); color: #fdba74; }
+        .ic-maps { background: rgba(34, 211, 238, 0.14); color: #67e8f9; }
+        .ic-camera { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
+        .ic-logs { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+        .ic-settings { background: rgba(148, 163, 184, 0.15); color: #e2e8f0; }
+        :root[data-theme="light"] .m-ic { filter: saturate(1.6) brightness(0.75); }
+
+        /* --- Chat ---------------------------------------------------------- */
+        .m-chat { padding: 0; overflow: hidden; }
+        .m-media-dock { flex: 0 0 auto; padding: 0 max(12px, var(--m-sar)) 0 max(12px, var(--m-sal)); }
+        .m-media-dock > :not([hidden]) { margin: 10px 0 0 !important; border-radius: 14px; }
+        .m-media-dock #mediaMenu .media-list { max-height: 32vh; overflow-y: auto; }
+        .m-media-dock .media-btn { min-height: 40px; min-width: 44px; }
+        .m-msgs {
+          flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+          display: flex; flex-direction: column; gap: 4px;
+          padding: 14px max(14px, var(--m-sar)) 10px max(14px, var(--m-sal));
+        }
+        .m-chat-empty[hidden] { display: none; }
+        .m-chat-empty { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 12px 4px; }
+        .m-chat-empty .m-mini-orb { width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle at 34% 28%, #d1fae5, #10b981 30%, #0891b2 60%, #0c2d4d); box-shadow: 0 0 30px rgba(34, 211, 238, 0.4); }
+        .m-chat-empty h2 { margin: 0; font-size: 18px; }
+        .m-chat-empty p { margin: 0; color: var(--m-muted); font-size: 14px; max-width: 300px; }
+        .m-sugs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+        .m-sug {
+          min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--m-line-2);
+          background: var(--m-surface); color: var(--m-text); font-size: 13.5px; cursor: pointer; text-align: left;
+        }
+        .m-msg { display: flex; flex-direction: column; max-width: 86%; margin-top: 8px; }
+        .m-msg.user { align-self: flex-end; align-items: flex-end; }
+        .m-msg.sara { align-self: flex-start; align-items: flex-start; }
+        .m-bubble {
+          padding: 10px 14px; border-radius: 18px; font-size: 15px; line-height: 1.5;
+          overflow-wrap: anywhere; word-break: break-word; max-width: 100%; box-sizing: border-box;
+        }
+        .m-msg.user .m-bubble { background: linear-gradient(135deg, #0f9f75, #0e8fa8); color: #f0fdfa; border-bottom-right-radius: 6px; }
+        .m-msg.sara .m-bubble { background: var(--m-surface-2); border: 1px solid var(--m-line); color: var(--m-text); border-bottom-left-radius: 6px; }
+        .m-msg.err .m-bubble { border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
+        .m-meta { font-size: 11px; color: var(--m-dim); margin: 3px 6px 0; }
+        .m-bubble p { margin: 0 0 8px; } .m-bubble p:last-child { margin-bottom: 0; }
+        .m-bubble h3, .m-bubble h4 { margin: 4px 0 6px; font-size: 15.5px; }
+        .m-bubble ul, .m-bubble ol { margin: 4px 0 8px; padding-left: 20px; }
+        .m-bubble li { margin: 2px 0; }
+        .m-bubble a { color: #67e8f9; text-decoration: underline; text-underline-offset: 2px; }
+        .m-msg.user .m-bubble a { color: #fff; }
+        .m-bubble code { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 13px; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.35); }
+        .m-bubble pre {
+          flex: none; min-height: 0; max-height: 50vh;
+          margin: 6px 0 8px; padding: 10px 12px; border-radius: 12px; background: #020617; border: 1px solid var(--m-line);
+          overflow-x: auto; max-width: 100%; white-space: pre; -webkit-overflow-scrolling: touch;
+        }
+        .m-bubble pre code { padding: 0; background: none; font-size: 12.5px; line-height: 1.5; color: #d1fae5; }
+        .m-typing { display: inline-flex; gap: 5px; padding: 4px 2px; }
+        .m-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--m-muted); animation: mDot 1.2s ease-in-out infinite; }
+        .m-typing i:nth-child(2) { animation-delay: .15s; } .m-typing i:nth-child(3) { animation-delay: .3s; }
+        @keyframes mDot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
+
+        .m-chat-bar {
+          flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px;
+          padding: 8px max(12px, var(--m-sar)) 10px max(12px, var(--m-sal));
+          border-top: 1px solid var(--m-line); background: rgba(5, 11, 20, 0.86);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+        }
+        :root[data-theme="light"] .m-chat-bar { background: rgba(255, 255, 255, 0.9); }
+        .m-chat-bar textarea {
+          flex: 1 1 auto; min-width: 0; min-height: 44px; max-height: 128px; resize: none; box-sizing: border-box;
+          padding: 11px 14px; border-radius: 22px; border: 1px solid var(--m-line-2); background: var(--m-surface);
+          color: var(--m-text); font-family: var(--m-font); font-size: 16px !important; line-height: 1.35; outline: none;
+        }
+        .m-chat-bar textarea:focus { border-color: rgba(34, 211, 238, 0.7); }
+        .m-chat-mic {
+          flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+          border: 1px solid rgba(34, 211, 238, 0.4); background: rgba(8, 47, 73, 0.7); color: #a5f3fc;
+        }
+        .m-chat-mic svg { width: 21px; height: 21px; }
+        .m-chat-bar .m-send { border-radius: 50%; }
+
+        /* --- Apps ---------------------------------------------------------- */
+        .m-apps { padding-top: 16px; gap: 12px; }
+        .m-apps-head h2 { margin: 0; font-size: 22px; font-weight: 700; }
+        .m-apps-head p { margin: 2px 0 0; color: var(--m-muted); font-size: 14px; }
+        .m-apps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .m-acard {
+          display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 12px; border-radius: 16px; cursor: pointer; text-align: left;
+          background: var(--m-surface); border: 1px solid var(--m-line); color: var(--m-text);
+        }
+        .m-acard .m-atxt { display: flex; flex-direction: column; min-width: 0; }
+        .m-acard b { font-size: 14.5px; font-weight: 650; }
+        .m-acard small { font-size: 12px; line-height: 1.3; color: var(--m-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .m-acard b { line-height: 1.25; }
+
+        /* --- Full-screen sheets (Settings, News, Camera, Logs) --------------- */
+        .m-sheet:not([hidden]) {
+          display: flex; flex-direction: column; position: fixed; left: 0; right: 0; top: var(--m-vvt, 0px); z-index: 1055;
+          height: 100vh; height: 100dvh; height: var(--m-vvh, 100dvh);
+          background: var(--m-bg); color: var(--m-text); font-family: var(--m-font);
+          animation: mSheetIn .22s ease-out;
+        }
+        @keyframes mSheetIn { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+        .m-sheet-head {
+          flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: var(--m-top-h); box-sizing: content-box;
+          padding: var(--m-sat) max(12px, var(--m-sar)) 0 max(8px, var(--m-sal)); border-bottom: 1px solid var(--m-line);
+        }
+        .m-sheet-head h2 { margin: 0; font-size: 17px; font-weight: 700; flex: 1; min-width: 0; }
+        .m-back {
+          flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px;
+          background: none; color: var(--m-text); cursor: pointer;
+        }
+        .m-back svg { width: 24px; height: 24px; }
+        .m-sheet-body {
+          flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+          padding: 14px max(16px, var(--m-sar)) calc(20px + var(--m-sab)) max(16px, var(--m-sal));
+        }
+        .m-sheet-body h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--m-muted); }
+        .m-sheet-body h3:first-child { margin-top: 0; }
+        .m-set-row {
+          display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 0 14px; margin-bottom: 8px; box-sizing: border-box;
+          border-radius: 14px; border: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-text);
+          font-size: 15px; text-align: left; text-decoration: none; cursor: pointer;
+        }
+        .m-set-row svg { width: 20px; height: 20px; color: var(--m-muted); flex: 0 0 auto; }
+        .m-set-row.danger { color: #fca5a5; }
+        /* Desktop toolbar, moved in here: a tidy 2-column list with labels. */
+        #mSheetSettings .header-actions {
+          display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; border: 0; background: none;
+          margin: 0; box-shadow: none; position: static; transform: none;
+        }
+        #mSheetSettings .header-actions .btn {
+          display: flex !important; align-items: center; justify-content: flex-start; gap: 10px;
+          min-height: 52px; height: auto !important; padding: 8px 12px !important; margin: 0;
+          border-radius: 14px !important; border: 1px solid var(--m-line) !important; background: var(--m-surface) !important;
+          font-size: 17px !important; text-align: left; white-space: normal; letter-spacing: 0 !important; text-transform: none !important;
+        }
+        #mSheetSettings .header-actions .btn[data-mlabel]::after {
+          content: attr(data-mlabel); font-family: var(--m-font); font-size: 13.5px; font-weight: 600; letter-spacing: 0; color: var(--m-text);
+        }
+        #mSheetSettings .header-actions #autoMicToggle, #mSheetSettings .header-actions #skillsBtn { font-size: 13px !important; font-weight: 700; }
+        #mSheetSettings .header-actions #autoMicToggle { grid-column: 1 / -1; justify-content: center; }
+        #mSheetSettings .control-group { margin: 0 0 12px; }
+        #mSheetSettings .control-group label { display: block; font-size: 13px; color: var(--m-muted); margin-bottom: 6px; letter-spacing: 0.2px; text-transform: none; font-family: var(--m-font); }
+        #mSheetSettings select {
+          width: 100%; min-height: 50px; border-radius: 14px; border: 1px solid var(--m-line-2); background-color: var(--m-surface);
+          color: var(--m-text); font-family: var(--m-font); padding: 0 14px;
+        }
+        /* News sheet */
+        #mSheetNews .news-group { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+        #mSheetNews .news-head label { font-family: var(--m-font); font-size: 13px; letter-spacing: 0.3px; }
+        #mSheetNews .news-list { max-height: none !important; overflow: visible !important; }
+        #mSheetNews .news-item a { padding: 12px 14px; border-radius: 14px; background: var(--m-surface); border: 1px solid var(--m-line); }
+        #mSheetNews .news-title { font-family: var(--m-font); font-size: 15px; line-height: 1.4; }
+        #mSheetNews .news-tabs button { min-height: 40px; min-width: 52px; }
+        /* Camera & Vision sheet: the original feed panel fills the screen. */
+        #mSheetCamera .m-sheet-body { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; }
+        #mSheetCamera .detect-box { order: 2; }
+        #mSheetLogs .log-panel > .panel-title { display: none; }
+        #mSheetCamera .feed-panel { order: 1; padding: 12px !important; margin: 0; display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; }
+        #mSheetCamera .feed-panel .video-wrap { height: auto !important; min-height: 0 !important; aspect-ratio: 3 / 4; max-height: 62vh; flex: 0 0 auto; }
+        #mSheetCamera .detect-box { margin: 0; }
+        #mSheetLogs .log-panel { padding: 12px !important; margin: 0; }
+        #mSheetLogs #logs, #mSheetLogs .be-logs { max-height: 40vh; }
+
+        /* --- Tool windows (Quran, Radio, Skills, Notebook, Calculator) ------ */
+        .tool-win:not(.maps-win) {
+          inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+          width: auto !important; height: auto !important; max-width: none !important; max-height: none !important;
+          border-radius: 0 !important; border: 0 !important; transform: none !important;
+          padding: 0 var(--m-sar) var(--m-sab) var(--m-sal); overflow-y: auto; box-sizing: border-box;
+          background: #070d19 !important; color-scheme: dark;   /* their own dark design, as on desktop in both themes */
+        }
+        .tool-win .tw-head { min-height: 56px; padding-top: max(6px, var(--m-sat)) !important; cursor: default; box-sizing: border-box; }
+        .tool-win .tw-x, .tool-win .tw-btn { min-width: 44px; min-height: 44px; font-size: 22px; display: inline-grid; place-items: center; }
+        .skills-win .sk-grid { grid-template-columns: minmax(0, 1fr); }
+        .skills-win .sk-card { min-width: 0; overflow-wrap: anywhere; }
+        .skills-win .sk-ex > * { max-width: 100%; white-space: normal; text-align: left; }
+        .calc-win .calc-keys { gap: 10px; padding: 14px; }
+        .calc-win .calc-keys button { min-height: 60px; font-size: 20px; border-radius: 16px; }
+        .calc-win .calc-out { font-size: 40px; }
+
+        /* --- Maps: full screen with back + locate controls ------------------- */
+        .maps-win .mp-back {
+          display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; margin-left: -6px;
+          border: 0; border-radius: 12px; background: none; color: #e2e8f0; cursor: pointer;
+        }
+        .maps-win .mp-back svg { width: 24px; height: 24px; }
+        .maps-win { background: #070d19 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border: 0 !important; }
+        .maps-win .mp-chip, .maps-win .mp-note, .maps-win .mp-field input, .maps-win .mp-status, .maps-win .mp-go { font-family: var(--m-font); }
+        .maps-win .mp-note { font-size: 12px; }
+        .maps-win .tw-head { min-height: 56px; box-sizing: border-box; cursor: default; padding-left: max(10px, var(--m-sal)); padding-right: max(12px, var(--m-sar)); }
+        .maps-win .tw-head .tw-title { font-family: var(--m-font); font-size: 16px; letter-spacing: 0.2px; }
+        .maps-win .tw-head .tw-x, .maps-win #mpClose { display: none !important; }
+        .maps-win #mpFull { min-width: 44px; height: 44px; }
+        .maps-win .mp-locfab {
+          display: grid; place-items: center; position: absolute; right: 12px; bottom: 14px; z-index: 500;
+          width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.3); cursor: pointer;
+          background: rgba(10, 16, 32, 0.92); color: #67e8f9; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        }
+        .maps-win .mp-locfab svg { width: 22px; height: 22px; }
+        .maps-win .mp-trip { font-family: var(--m-font); font-size: 15px; }
+        .maps-win .mp-route { font-family: var(--m-font); min-height: 44px; }
+        .maps-win .mp-actions button { font-family: var(--m-font); font-size: 14px; border-radius: 14px; min-height: 48px; }
+
+        /* --- Transient UI -------------------------------------------------- */
+        /* The Home greeting already welcomes the user; the banner would cover the orb. */
+        .welcome-toast { display: none !important; }
+        /* The floating cloud notice covered the composer; its text is shown in Settings instead. */
+        #saraCloudNote { display: none !important; }
+        .m-note-card { padding: 12px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.45; color: var(--m-muted); background: rgba(34, 211, 238, 0.07); border: 1px solid rgba(34, 211, 238, 0.25); }
+        .m-note-card[hidden] { display: none; }
+        .m-note-card b { color: var(--m-text); }
+        .hdr-tip { display: none !important; }
+        .qr-mini { left: 12px !important; right: 12px !important; width: auto !important; bottom: calc(var(--m-tab-h) + var(--m-sab) + 10px) !important; }
+        .m-toast:not([hidden]) {
+          display: block; position: fixed; z-index: 2100; left: 16px; right: 16px; top: calc(var(--m-sat) + var(--m-top-h) + 10px);
+          padding: 12px 14px; border-radius: 14px; font-family: var(--m-font); font-size: 14px; line-height: 1.4;
+          background: rgba(30, 41, 59, 0.97); color: #f1f5f9; border: 1px solid rgba(251, 191, 36, 0.45); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        }
+        .voice-overlay .btn { min-height: 48px; }
+
+        /* --- Light theme (Settings → Theme): the shell, sheets and Maps follow it --- */
+        :root[data-theme="light"] #mApp {
+          background: radial-gradient(120% 60% at 50% -10%, rgba(16, 185, 129, 0.12), transparent 60%),
+                      radial-gradient(90% 50% at 100% 100%, rgba(34, 211, 238, 0.08), transparent 60%), var(--m-bg);
+        }
+        :root[data-theme="light"] .m-status { color: #047857; background: rgba(16, 185, 129, 0.12); border-color: rgba(4, 120, 87, 0.35); }
+        :root[data-theme="light"] .m-status.off { color: #b91c1c; }
+        :root[data-theme="light"] .m-logo { color: #059669; }
+        :root[data-theme="light"] .m-link { color: #047857; }
+        :root[data-theme="light"] .m-field, :root[data-theme="light"] .m-qcard, :root[data-theme="light"] .m-acard { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06); }
+        :root[data-theme="light"] .m-mic, :root[data-theme="light"] .m-chat-mic {
+          background: #e0f7fb; color: #0e7490; border-color: rgba(14, 116, 144, 0.35); box-shadow: 0 4px 14px rgba(14, 116, 144, 0.15);
+        }
+        :root[data-theme="light"] .m-mic.on, :root[data-theme="light"] .m-chat-mic.on { background: #22d3ee; color: #04121a; }
+        :root[data-theme="light"] .m-tab[aria-current="page"] .m-tab-ic { color: #047857; }
+        :root[data-theme="light"] .m-msg.sara .m-bubble { box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); }
+        :root[data-theme="light"] .m-msg.err .m-bubble { color: #b91c1c; }
+        :root[data-theme="light"] .m-bubble code { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
+        :root[data-theme="light"] .m-bubble pre code { background: none; color: #d1fae5; }
+        :root[data-theme="light"] .m-bubble a { color: #0e7490; }
+        :root[data-theme="light"] .m-msg.user .m-bubble a { color: #fff; }
+        :root[data-theme="light"] .m-set-row.danger { color: #b91c1c; }
+        :root[data-theme="light"] .m-note-card { color: #334155; background: rgba(14, 116, 144, 0.07); border-color: rgba(14, 116, 144, 0.25); }
+        :root[data-theme="light"] #mSheetSettings .header-actions #autoMicToggle,
+        :root[data-theme="light"] #mSheetSettings .header-actions #skillsBtn { color: #047857 !important; }
+        :root[data-theme="light"] .m-toast:not([hidden]) { background: #fff7ed; color: #7c2d12; border-color: rgba(234, 88, 12, 0.4); }
+        /* Maps */
+        :root[data-theme="light"] .maps-win { background: #f4f7fb !important; color: #0f172a; }
+        :root[data-theme="light"] .maps-win .tw-head { border-color: rgba(15, 23, 42, 0.1); }
+        :root[data-theme="light"] .maps-win .tw-title, :root[data-theme="light"] .maps-win .mp-back { color: #0f172a; }
+        :root[data-theme="light"] .maps-win .mp-icon { color: #334155; border-color: rgba(15, 23, 42, 0.18); }
+        :root[data-theme="light"] .maps-win .mp-status { color: #475569; }
+        :root[data-theme="light"] .maps-win .mp-status.ok { color: #047857; }
+        :root[data-theme="light"] .maps-win .mp-field { background: #fff !important; border-color: rgba(15, 23, 42, 0.16); }
+        :root[data-theme="light"] .maps-win .mp-field b { color: #64748b; }
+        :root[data-theme="light"] .maps-win .mp-field input { color: #0f172a; }
+        :root[data-theme="light"] .maps-win .mp-chip { background: #fff; color: #334155; border-color: rgba(15, 23, 42, 0.16); }
+        :root[data-theme="light"] .maps-win .mp-chip.on { background: #cffafe; color: #0e7490; border-color: #0891b2; }
+        :root[data-theme="light"] .maps-win .mp-info { background: #fff; border-color: rgba(15, 23, 42, 0.1); box-shadow: 0 -10px 30px rgba(15, 23, 42, 0.12); }
+        :root[data-theme="light"] .maps-win .mp-trip { color: #0f172a; }
+        :root[data-theme="light"] .maps-win .mp-trip small, :root[data-theme="light"] .maps-win .mp-note { color: #475569; }
+        :root[data-theme="light"] .maps-win .mp-route { background: #f8fafc; color: #334155; border-color: rgba(15, 23, 42, 0.14); }
+        :root[data-theme="light"] .maps-win .mp-route.on { background: #ecfeff; color: #0f172a; border-color: #0891b2; }
+        :root[data-theme="light"] .maps-win .mp-route b { color: #0e7490; }
+        :root[data-theme="light"] .maps-win .mp-actions button { background: #fff; color: #0f172a; border-color: rgba(15, 23, 42, 0.18); }
+        :root[data-theme="light"] .maps-win .mp-actions .mp-primary { color: #04121a; border: 0; background: linear-gradient(135deg, #10b981, #22d3ee); }
+        :root[data-theme="light"] .maps-win .mp-locfab { background: #fff; color: #0e7490; border-color: rgba(15, 23, 42, 0.16); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
+        :root[data-theme="light"] .maps-win .mp-actions { background: #fff !important; border-color: rgba(15, 23, 42, 0.1) !important; }
+      }
+
+      /* Portrait phones: map controls in a compact stack over the map. */
+      @media (max-width: 767px) and (min-height: 501px) {
+        .maps-win .mp-form { padding: 10px max(12px, var(--m-sar)) 8px max(12px, var(--m-sal)); gap: 8px; }
+        .maps-win .mp-field { border-radius: 14px; }
+        :root:not([data-theme="light"]) .maps-win .mp-field { background: rgba(15, 23, 42, 0.85); }
+        .maps-win .mp-field input { height: 46px; font-size: 16px !important; }
+        .maps-win .mp-go { border-radius: 14px; min-width: 64px; }
+        .maps-win .mp-row { padding-left: max(12px, var(--m-sal)); padding-right: max(12px, var(--m-sar)); }
+        .maps-win .mp-info {
+          max-height: 46%; border-radius: 20px 20px 0 0; margin-top: -16px; position: relative; z-index: 600;
+          padding: 14px max(14px, var(--m-sar)) max(14px, var(--m-sab)) max(14px, var(--m-sal));
+          box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.45);
+        }
+        .maps-win .mp-info::before { content: ""; display: block; width: 40px; height: 4px; border-radius: 4px; background: rgba(148, 163, 184, 0.35); margin: -4px auto 10px; }
+        .maps-win .mp-locfab { bottom: 28px; }
+        .maps-win .mp-actions { flex-wrap: nowrap; }
+        .maps-win .mp-actions button { flex: 1 1 0; }
+        .maps-win .mp-actions .mp-primary { flex: 1.4 1 0; }
+      }
+
+      /* Landscape phones: two-column home, slimmer bars. */
+      @media (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
+        :root { --m-top-h: 48px; --m-tab-h: 50px; }
+        .m-tab { flex-direction: row; gap: 6px; font-size: 12px; }
+        .m-tab .m-tab-ic { width: 40px; height: 28px; }
+        .m-home {
+          display: none; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); grid-auto-rows: min-content;
+          column-gap: 20px; row-gap: 10px; align-content: start; padding-top: 10px;
+        }
+        html:not([data-mscreen]) #mScreenHome, html[data-mscreen="home"] #mScreenHome { display: grid; }
+        .m-hero { grid-column: 1; grid-row: 1 / span 4; align-self: center; }
+        .m-orb { --s: clamp(110px, 24vw, 170px); }
+        .m-home > :not(.m-hero) { grid-column: 2; }
+        .m-hello { text-align: left; }
+        .m-hello h1 { font-size: 19px; }
+        .m-qcard { min-height: 64px; padding: 6px 4px; gap: 4px; }
+        .m-ic { width: 32px; height: 32px; } .m-ic svg { width: 19px; height: 19px; }
+        .m-field { height: 48px; } .m-mic { width: 48px; height: 48px; flex-basis: 48px; }
+        .m-apps-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .m-msg { max-width: 72%; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .m-orb::before, .m-orb-ring, .m-orb-core, .m-orb-core::before, .m-orb-wave i, .m-typing i, .m-mic.on, .m-chat-mic.on, .m-sheet { animation: none !important; }
+      }
     </style>
   </head>
   <body>
@@ -4310,6 +4864,7 @@ def create_app() -> FastAPI:
     <!-- Smart Maps & Navigation window. -->
     <section class="tool-win maps-win" id="mapsWin" hidden aria-label="Maps and navigation" tabindex="-1">
       <header class="tw-head">
+        <button type="button" class="mp-back" id="mpBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <span class="tw-title">🗺️ Maps</span>
         <span class="mp-status" id="mpStatus" role="status" aria-live="polite"></span>
         <button type="button" class="mp-icon" id="mpFull" title="Fullscreen" aria-label="Toggle fullscreen map">⛶</button>
@@ -4333,7 +4888,8 @@ def create_app() -> FastAPI:
         <span class="mp-sep" aria-hidden="true"></span>
         <span id="mpNearby" class="mp-row" style="padding: 0; overflow: visible;" role="group" aria-label="Nearby places"></span>
       </div>
-      <div class="mp-body"><div id="mpMap" role="application" aria-label="Interactive map"></div></div>
+      <div class="mp-body"><div id="mpMap" role="application" aria-label="Interactive map"></div>
+        <button type="button" class="mp-locfab" id="mpLocFab" aria-label="Show my current location" title="My location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
       <div class="mp-info" id="mpInfo">
         <div class="mp-trip" id="mpTrip">Where to? <small>Type or say a destination: "Mujhe Noida se Patna jana hai"</small></div>
         <div class="mp-routes" id="mpRoutes"></div>
@@ -4428,6 +4984,130 @@ def create_app() -> FastAPI:
         <div class="onboard-foot">Press <kbd>Enter</kbd> to continue · Saved on this device only</div>
       </div>
     </div>
+
+    <!-- Phone app shell (phones only; hidden on tablet and desktop). It holds
+         no logic of its own: commands go through the same runCustomCommand(),
+         and existing panels are moved into its sheets on phones. -->
+    <div id="mApp" class="m-app">
+      <header class="m-top">
+        <button type="button" class="m-brand" id="mBrand" aria-label="SARA home">
+          <span class="m-logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span>
+          <span class="m-brand-txt"><b>SARA</b><small>AI Voice Assistant</small></span>
+        </button>
+        <span class="m-status" id="mStatus" role="status"><i aria-hidden="true"></i><span id="mStatusText">ONLINE</span></span>
+        <button type="button" class="m-icon-btn" id="mChatClear" aria-label="Clear chat" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
+        <button type="button" class="m-icon-btn" id="mTopSettings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      </header>
+
+      <main class="m-main">
+        <section class="m-screen m-home" id="mScreenHome" aria-label="Home">
+          <div class="m-hero">
+            <button type="button" class="m-orb" id="mOrb" data-state="idle" aria-label="Tap to speak to SARA">
+              <span class="m-orb-ring r1"></span><span class="m-orb-ring r2"></span><span class="m-orb-ring r3"></span>
+              <span class="m-orb-core"></span>
+              <span class="m-orb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            </button>
+            <div class="m-orb-state" id="mOrbState" data-state="idle" aria-live="polite">Ready</div>
+          </div>
+          <div class="m-hello">
+            <h1 id="mHello">Hello</h1>
+            <p>How can I help you today?</p>
+          </div>
+          <form class="m-composer" id="mHomeForm" autocomplete="off">
+            <div class="m-field">
+              <input id="mCmd" type="text" maxlength="500" placeholder="Ask SARA anything…" aria-label="Type a command for SARA" enterkeyhint="send" autocomplete="off">
+              <button type="submit" class="m-send" id="mCmdSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+            </div>
+            <button type="button" class="m-mic" id="mHomeMic" aria-label="Speak a command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
+          </form>
+          <div class="m-sec-head"><h2>Quick access</h2><button type="button" class="m-link" data-mgo="apps">All apps ›</button></div>
+          <div class="m-quick" id="mQuick">
+            <button type="button" class="m-qcard" data-app="weather"><span class="m-ic ic-weather" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><circle cx="12" cy="10" r="3.5"/><path d="M7 20h10a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg></span><span>Weather</span></button>
+            <button type="button" class="m-qcard" data-app="news"><span class="m-ic ic-news" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg></span><span>News</span></button>
+            <button type="button" class="m-qcard" data-app="stocks"><span class="m-ic ic-stocks" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><span>Stocks</span></button>
+            <button type="button" class="m-qcard" data-app="skills"><span class="m-ic ic-skills" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><span>Skills</span></button>
+            <button type="button" class="m-qcard" data-app="quran"><span class="m-ic ic-quran" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5c3-1.5 6.5-1.5 10 1 3.5-2.5 7-2.5 10-1v14c-3-1.5-6.5-1.5-10 1-3.5-2.5-7-2.5-10-1z"/><path d="M12 6v14"/></svg></span><span>Quran</span></button>
+            <button type="button" class="m-qcard" data-app="radio"><span class="m-ic ic-radio" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="20" height="13" rx="2.5"/><path d="M7 8 17 3"/><circle cx="8" cy="14.5" r="3"/><path d="M15 12h4M15 15h4M15 18h2"/></svg></span><span>Radio</span></button>
+            <button type="button" class="m-qcard" data-app="notes"><span class="m-ic ic-notes" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h7M9 17h5"/></svg></span><span>Notebook</span></button>
+            <button type="button" class="m-qcard" data-app="calc"><span class="m-ic ic-calc" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15v3M8 18.5h4"/></svg></span><span>Calculator</span></button>
+          </div>
+        </section>
+
+        <section class="m-screen m-chat" id="mScreenChat" aria-label="Chat">
+          <div class="m-media-dock" id="mMediaDock"></div>
+          <div class="m-msgs" id="mMsgs" role="log" aria-live="polite" aria-label="Conversation">
+            <div class="m-chat-empty" id="mChatEmpty">
+              <span class="m-mini-orb" aria-hidden="true"></span>
+              <h2>Chat with SARA</h2>
+              <p>Type or speak in Hindi, English or Hinglish.</p>
+              <div class="m-sugs">
+                <button type="button" class="m-sug" data-say="Aaj ka mausam kaisa hai?">🌤️ Aaj ka mausam</button>
+                <button type="button" class="m-sug" data-say="Nifty aur Sensex ka bhav batao">📈 Nifty &amp; Sensex</button>
+                <button type="button" class="m-sug" data-say="Mujhe Noida se Patna jana hai">🗺️ Noida se Patna</button>
+                <button type="button" class="m-sug" data-say="Arijit Singh ke gaane bajao">🎵 Play Arijit Singh</button>
+              </div>
+            </div>
+          </div>
+          <form class="m-chat-bar" id="mChatForm" autocomplete="off">
+            <button type="button" class="m-chat-mic" id="mChatMic" aria-label="Speak a message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
+            <textarea id="mChatInput" rows="1" maxlength="2000" placeholder="Message SARA…" aria-label="Message SARA" enterkeyhint="send"></textarea>
+            <button type="submit" class="m-send" id="mChatSend" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </form>
+        </section>
+
+        <section class="m-screen m-apps" id="mScreenApps" aria-label="Apps">
+          <div class="m-apps-head"><h2>Apps</h2><p>Every SARA tool in one place</p></div>
+          <div class="m-apps-grid">
+            <button type="button" class="m-acard" data-app="weather"><span class="m-ic ic-weather" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><circle cx="12" cy="10" r="3.5"/><path d="M7 20h10a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg></span><span class="m-atxt"><b>Weather</b><small>Today's forecast</small></span></button>
+            <button type="button" class="m-acard" data-app="stocks"><span class="m-ic ic-stocks" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><span class="m-atxt"><b>Stocks</b><small>Nifty &amp; Sensex</small></span></button>
+            <button type="button" class="m-acard" data-app="news"><span class="m-ic ic-news" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg></span><span class="m-atxt"><b>News</b><small>Top headlines</small></span></button>
+            <button type="button" class="m-acard" data-app="skills"><span class="m-ic ic-skills" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><span class="m-atxt"><b>Skills</b><small>What SARA can do</small></span></button>
+            <button type="button" class="m-acard" data-app="quran"><span class="m-ic ic-quran" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5c3-1.5 6.5-1.5 10 1 3.5-2.5 7-2.5 10-1v14c-3-1.5-6.5-1.5-10 1-3.5-2.5-7-2.5-10-1z"/><path d="M12 6v14"/></svg></span><span class="m-atxt"><b>Quran</b><small>Tilawat · 114 surahs</small></span></button>
+            <button type="button" class="m-acard" data-app="radio"><span class="m-ic ic-radio" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="20" height="13" rx="2.5"/><path d="M7 8 17 3"/><circle cx="8" cy="14.5" r="3"/><path d="M15 12h4M15 15h4M15 18h2"/></svg></span><span class="m-atxt"><b>Radio</b><small>Live FM stations</small></span></button>
+            <button type="button" class="m-acard" data-app="notes"><span class="m-ic ic-notes" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h7M9 17h5"/></svg></span><span class="m-atxt"><b>Notebook</b><small>Voice notes</small></span></button>
+            <button type="button" class="m-acard" data-app="calc"><span class="m-ic ic-calc" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15v3M8 18.5h4"/></svg></span><span class="m-atxt"><b>Calculator</b><small>Quick maths</small></span></button>
+            <button type="button" class="m-acard" data-app="maps"><span class="m-ic ic-maps" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></span><span class="m-atxt"><b>Maps</b><small>Routes &amp; navigation</small></span></button>
+            <button type="button" class="m-acard" data-app="camera"><span class="m-ic ic-camera" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span><span class="m-atxt"><b>Camera</b><small>Vision &amp; detection</small></span></button>
+            <button type="button" class="m-acard" data-app="logs"><span class="m-ic ic-logs" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5M12 19h8"/></svg></span><span class="m-atxt"><b>System logs</b><small>Activity &amp; backend</small></span></button>
+            <button type="button" class="m-acard" data-app="settings"><span class="m-ic ic-settings" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></span><span class="m-atxt"><b>Settings</b><small>Voice, language, theme</small></span></button>
+          </div>
+        </section>
+      </main>
+
+      <nav class="m-tabbar" aria-label="Primary">
+        <button type="button" class="m-tab" id="mNavHome" data-mgo="home" aria-current="page"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span><span>Home</span></button>
+        <button type="button" class="m-tab" id="mNavChat" data-mgo="chat"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span><span>Chat</span></button>
+        <button type="button" class="m-tab" id="mNavMaps" data-mgo="maps"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></span><span>Maps</span></button>
+        <button type="button" class="m-tab" id="mNavApps" data-mgo="apps"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span>Apps</span></button>
+      </nav>
+    </div>
+
+    <section class="m-sheet" id="mSheetSettings" hidden role="dialog" aria-modal="true" aria-labelledby="mSheetSettingsT">
+      <header class="m-sheet-head"><button type="button" class="m-back" data-msheet-close aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h2 id="mSheetSettingsT">Settings</h2></header>
+      <div class="m-sheet-body">
+        <h3>Quick controls</h3>
+        <div id="mSetSlotActions"></div>
+        <h3>Voice &amp; language</h3>
+        <div id="mSetSlotPrefs"></div>
+        <h3>Account</h3>
+        <p class="m-note-card" id="mCloudInfo" hidden></p>
+        <button type="button" class="m-set-row" id="mSetProfile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Change name / voice</span></button>
+        <a class="m-set-row danger" href="/logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Log out</span></a>
+      </div>
+    </section>
+    <section class="m-sheet" id="mSheetNews" hidden role="dialog" aria-modal="true" aria-labelledby="mSheetNewsT">
+      <header class="m-sheet-head"><button type="button" class="m-back" data-msheet-close aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h2 id="mSheetNewsT">News</h2></header>
+      <div class="m-sheet-body" id="mNewsSlot"></div>
+    </section>
+    <section class="m-sheet" id="mSheetCamera" hidden role="dialog" aria-modal="true" aria-labelledby="mSheetCameraT">
+      <header class="m-sheet-head"><button type="button" class="m-back" data-msheet-close aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h2 id="mSheetCameraT">Camera &amp; vision</h2></header>
+      <div class="m-sheet-body" id="mCameraSlot"></div>
+    </section>
+    <section class="m-sheet" id="mSheetLogs" hidden role="dialog" aria-modal="true" aria-labelledby="mSheetLogsT">
+      <header class="m-sheet-head"><button type="button" class="m-back" data-msheet-close aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h2 id="mSheetLogsT">System logs</h2></header>
+      <div class="m-sheet-body" id="mLogsSlot"></div>
+    </section>
+    <div class="m-toast" id="mToast" role="alert" hidden></div>
 
     <div class="dashboard">
       <!-- Header -->
@@ -5950,6 +6630,7 @@ def create_app() -> FastAPI:
         lastAiText = "";
         aiBrain.classList.remove("type-caret");
         aiBrain.innerHTML = thinkingHTML(label);
+        window.saraChatHook && window.saraChatHook("thinking");
         if (procBar) procBar.classList.add("active");
         aiVisual.setState("thinking");
       }
@@ -5977,6 +6658,7 @@ def create_app() -> FastAPI:
       // Render an AI reply with the typewriter effect, skipping duplicates so a
       // polled event doesn't re-type a message we just showed.
       function setAiResponse(text) {
+        window.saraChatHook && window.saraChatHook("reply", text);
         if (!text || text === lastAiText) return;
         lastAiText = text;
         typeOut(text);
@@ -7752,6 +8434,7 @@ def create_app() -> FastAPI:
         logsEl.textContent += "> " + text + "\\n";
         logsEl.scrollTop = logsEl.scrollHeight;
         cmdInput.value = "";
+        window.saraChatHook && window.saraChatHook("user", text);
 
         // Picking from the open playlist menu ("2", "teesra") is handled here.
         if (await mediaPlayer.chooseFromText(text)) { resumeAutoMic(); return; }
@@ -7790,6 +8473,7 @@ def create_app() -> FastAPI:
           aiBrain.classList.remove("type-caret");
           statusEl.textContent = "ERROR: Comm link failed.";
           aiBrain.textContent = "Error: Comm link lost.";
+          window.saraChatHook && window.saraChatHook("error", "Connection problem. Please check your internet and try again.");
           resumeAutoMic();
         }
       }
@@ -8753,6 +9437,7 @@ def create_app() -> FastAPI:
       async function runAiTask() {
         const text = aiInput.value.trim();
         if (!text) return;
+        window.saraChatHook && window.saraChatHook("user", text);
         showThinking("AI is thinking");
         let waitSpeech = null;
         const waitTimer = setTimeout(() => {
@@ -8774,6 +9459,7 @@ def create_app() -> FastAPI:
           if (procBar) procBar.classList.remove("active");
           aiBrain.classList.remove("type-caret");
           aiBrain.textContent = "Error: AI link lost.";
+          window.saraChatHook && window.saraChatHook("error", "Connection problem. Please check your internet and try again.");
         }
       }
 
@@ -9659,12 +10345,18 @@ def create_app() -> FastAPI:
           el.parentNode.insertBefore(mark, el);
           return { el, mark, slot: document.getElementById(slot) };
         });
-        let small = null;
+        // Phone app shell (see "Phone app shell" below): same controls, in its Settings sheet.
+        const appMq = window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)");
+        const appSlot = { mSettingsSlot: "mSetSlotActions", mPrefsSlot: "mSetSlotPrefs" };
+        let mode = null, small = null;
         function place() {
-          if (mq.matches === small) return;
-          small = mq.matches;
+          const next = appMq.matches && document.getElementById("mApp") ? "app" : mq.matches ? "menu" : "desk";
+          if (next === mode) return;
+          mode = next;
+          small = next !== "desk";
           moves.forEach(m => {
-            if (small) m.slot.append(m.el);
+            if (next === "app") document.getElementById(appSlot[m.slot.id]).append(m.el);
+            else if (next === "menu") m.slot.append(m.el);
             else m.mark.parentNode.insertBefore(m.el, m.mark.nextSibling);
           });
           // Icon-only toolbar buttons get a text label inside the menu.
@@ -9675,7 +10367,7 @@ def create_app() -> FastAPI:
               .split("·")[0].split("(")[0].trim();
             if (small && label) b.dataset.mlabel = label; else delete b.dataset.mlabel;
           });
-          if (!small) close();
+          if (mode !== "menu") close();
         }
         function open(toSettings) {
           nav.hidden = false; backdrop.hidden = false;
@@ -9720,16 +10412,348 @@ def create_app() -> FastAPI:
           const act = ACTIONS[b.dataset.nav];
           if (act) act();
         }));
-        if (mq.addEventListener) mq.addEventListener("change", place); else mq.addListener(place);
+        [mq, appMq].forEach(q => { if (q.addEventListener) q.addEventListener("change", place); else q.addListener(place); });
         place();
         window.saraMenu = { open, close, get isOpen() { return !nav.hidden; } };
+      })();
+
+      // --- Phone app shell: Home / Chat / Maps / Apps ---------------------------
+      // Active only while the phone media query matches. Commands still go
+      // through runCustomCommand(); existing panels are MOVED (not copied) into
+      // the shell so their handlers keep working, and go back on wider screens.
+      (() => {
+        const app = document.getElementById("mApp");
+        if (!app) return;
+        const MQ = window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)");
+        const root = document.documentElement;
+        const $ = (id) => document.getElementById(id);
+        let active = false, screen = "home", lastTab = "home";
+
+        // ---- Moves (restored to their original place when leaving the shell)
+        const movable = [
+          [$("mediaPlayer"), "mMediaDock"], [$("mediaMenu"), "mMediaDock"],
+          [document.querySelector(".news-group"), "mNewsSlot"],
+          [$("feedPanel"), "mCameraSlot"], [$("detectBox"), "mCameraSlot"],
+          [document.querySelector(".log-panel"), "mLogsSlot"],
+        ].filter(m => m[0]).map(([el, slot]) => {
+          const mark = document.createComment("m-app-slot");
+          el.parentNode.insertBefore(mark, el);
+          return { el, mark, slot: $(slot) };
+        });
+
+        // ---- Screens & sheets
+        const tabs = { home: $("mNavHome"), chat: $("mNavChat"), maps: $("mNavMaps"), apps: $("mNavApps") };
+        function markTab(name) {
+          Object.entries(tabs).forEach(([k, b]) => { if (b) { if (k === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); } });
+        }
+        function show(name) {
+          if (name === "maps") { openMaps(); return; }
+          screen = name; lastTab = name;
+          root.dataset.mscreen = name;
+          markTab(name);
+          $("mChatClear").hidden = name !== "chat";
+          if (name === "chat") requestAnimationFrame(() => scrollChat(true));
+        }
+        function openMaps() {
+          if (!window.mapsBox) return;
+          window.mapsBox.open();
+          markTab("maps");
+        }
+        const mapsWin = $("mapsWin");
+        if (mapsWin) new MutationObserver(() => { if (mapsWin.hidden) markTab(lastTab); else if (active) markTab("maps"); })
+          .observe(mapsWin, { attributes: true, attributeFilter: ["hidden"] });
+
+        let sheetReturn = null;
+        function openSheet(id) {
+          closeSheets();
+          const s = $(id);
+          if (!s) return;
+          sheetReturn = document.activeElement;
+          s.hidden = false;
+          const back = s.querySelector("[data-msheet-close]");
+          if (back) back.focus({ preventScroll: true });
+          if (id === "mSheetCamera") window.dispatchEvent(new Event("resize"));  // canvases re-measure
+        }
+        function closeSheets() {
+          let closed = false;
+          document.querySelectorAll(".m-sheet:not([hidden])").forEach(s => { s.hidden = true; closed = true; });
+          if (closed && sheetReturn && sheetReturn.focus) { try { sheetReturn.focus({ preventScroll: true }); } catch (e) {} }
+          return closed;
+        }
+        document.querySelectorAll("[data-msheet-close]").forEach(b => b.addEventListener("click", closeSheets));
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape" && active) closeSheets(); });
+
+        app.addEventListener("click", (e) => {
+          const go = e.target.closest("[data-mgo]");
+          if (go) { show(go.dataset.mgo); return; }
+          const a = e.target.closest("[data-app]");
+          if (a) runApp(a.dataset.app);
+        });
+        $("mBrand").addEventListener("click", () => show("home"));
+        $("mTopSettings").addEventListener("click", () => openSheet("mSheetSettings"));
+        $("mSetProfile").addEventListener("click", () => { closeSheets(); const b = $("brandTitle"); if (b) b.click(); });
+
+        const tap = (id) => { const b = $(id); if (b) b.click(); };
+        function runApp(name) {
+          const acts = {
+            weather: () => send("Aaj ka mausam kaisa hai?"),
+            stocks: () => send("Nifty aur Sensex ka bhav batao"),
+            news: () => openSheet("mSheetNews"),
+            skills: () => tap("skillsBtn"), quran: () => tap("quranBtn"), radio: () => tap("radioBtn"),
+            notes: () => tap("noteBtn"), calc: () => tap("calcBtn"),
+            maps: () => openMaps(), camera: () => openSheet("mSheetCamera"),
+            logs: () => openSheet("mSheetLogs"), settings: () => openSheet("mSheetSettings"),
+          };
+          if (acts[name]) acts[name]();
+        }
+
+        // ---- Sending (same pipeline as the desktop Execute button)
+        function send(text) {
+          text = String(text || "").trim();
+          const inp = $("cmdInput");
+          if (!text || !inp || typeof runCustomCommand !== "function") return;
+          if (screen !== "chat") show("chat");
+          inp.value = text;
+          runCustomCommand();
+        }
+        $("mHomeForm").addEventListener("submit", (e) => { e.preventDefault(); const i = $("mCmd"); const t = i.value; i.value = ""; i.blur(); send(t); });
+        const chatIn = $("mChatInput");
+        function grow() { chatIn.style.height = "auto"; chatIn.style.height = Math.min(chatIn.scrollHeight, 128) + "px"; }
+        chatIn.addEventListener("input", grow);
+        chatIn.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("mChatForm").requestSubmit ? $("mChatForm").requestSubmit() : $("mChatForm").dispatchEvent(new Event("submit", { cancelable: true })); }
+        });
+        $("mChatForm").addEventListener("submit", (e) => { e.preventDefault(); const t = chatIn.value; chatIn.value = ""; grow(); send(t); });
+        $("mMsgs").addEventListener("click", (e) => { const s = e.target.closest("[data-say]"); if (s) send(s.dataset.say); });
+        const mic = () => tap("voiceBtn");
+        ["mHomeMic", "mChatMic", "mOrb"].forEach(id => $(id).addEventListener("click", mic));
+
+        // ---- Chat transcript (fed by hooks in runCustomCommand / setAiResponse)
+        const msgsEl = $("mMsgs"), emptyEl = $("mChatEmpty");
+        const KEY = "saraMChat";
+        let log = [];
+        try { log = JSON.parse(sessionStorage.getItem(KEY) || "[]").slice(-60); } catch (e) { log = []; }
+        const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(log.slice(-60))); } catch (e) {} };
+        const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+        // Small, safe Markdown: text is escaped first, then a few patterns are formatted.
+        function inline(s) {
+          return s
+            .replace(/`([^`\\n]+)`/g, "<code>$1</code>")
+            .replace(/\\*\\*([^*\\n]+)\\*\\*/g, "<strong>$1</strong>")
+            .replace(/(^|[\\s(])\\*([^*\\n]+)\\*(?=[\\s).,!?]|$)/g, "$1<em>$2</em>")
+            .replace(/\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+            .replace(/(^|[\\s(])(https?:\\/\\/[^\\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+        }
+        function md(src) {
+          const parts = esc(src).split(/```[a-zA-Z0-9_-]*\\n?/);
+          let html = "";
+          parts.forEach((part, i) => {
+            if (i % 2 === 1) { html += "<pre><code>" + part.replace(/\\n$/, "") + "</code></pre>"; return; }
+            const lines = part.split("\\n");
+            let list = null, para = [];
+            const flushP = () => { if (para.length) { html += "<p>" + para.map(inline).join("<br>") + "</p>"; para = []; } };
+            const flushL = () => { if (list) { html += "</" + list + ">"; list = null; } };
+            lines.forEach(line => {
+              const ul = line.match(/^\\s*[-*•]\\s+(.*)$/), ol = line.match(/^\\s*\\d+[.)]\\s+(.*)$/), h = line.match(/^\\s*#{1,4}\\s+(.*)$/);
+              if (ul || ol) {
+                flushP();
+                const want = ul ? "ul" : "ol";
+                if (list !== want) { flushL(); html += "<" + want + ">"; list = want; }
+                html += "<li>" + inline((ul || ol)[1]) + "</li>";
+              } else if (h) { flushP(); flushL(); html += "<h4>" + inline(h[1]) + "</h4>"; }
+              else if (!line.trim()) { flushP(); flushL(); }
+              else { flushL(); para.push(line); }
+            });
+            flushP(); flushL();
+          });
+          return html;
+        }
+        const fmtTime = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; } };
+        function bubble(m) {
+          const wrap = document.createElement("div");
+          wrap.className = "m-msg " + (m.role === "user" ? "user" : "sara") + (m.err ? " err" : "");
+          const b = document.createElement("div");
+          b.className = "m-bubble";
+          if (m.role === "user") b.textContent = m.text; else b.innerHTML = md(m.text);
+          const meta = document.createElement("div");
+          meta.className = "m-meta";
+          meta.textContent = (m.role === "user" ? "You" : "SARA") + " · " + fmtTime(m.t);
+          wrap.append(b, meta);
+          return wrap;
+        }
+        let typingEl = null;
+        function setTyping(on) {
+          if (on && !typingEl) {
+            typingEl = document.createElement("div");
+            typingEl.className = "m-msg sara typing";
+            typingEl.innerHTML = '<div class="m-bubble" aria-label="SARA is thinking"><span class="m-typing"><i></i><i></i><i></i></span></div>';
+            msgsEl.append(typingEl);
+            scrollChat(true);
+          } else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
+        }
+        function nearBottom() { return msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 120; }
+        function scrollChat(force) { if (force || nearBottom()) msgsEl.scrollTop = msgsEl.scrollHeight; }
+        function add(role, text, err) {
+          text = String(text || "").trim();
+          if (!text) return;
+          const last = log[log.length - 1];
+          if (role === "sara" && last && last.role === "sara" && last.text === text) return;  // re-delivered event
+          const m = { role, text, t: Date.now(), err: !!err };
+          log.push(m); if (log.length > 60) log.shift();
+          save();
+          emptyEl.hidden = true;
+          const stick = nearBottom() || role === "user";
+          setTyping(false);
+          msgsEl.append(bubble(m));
+          scrollChat(stick);
+        }
+        function renderAll() {
+          msgsEl.querySelectorAll(".m-msg").forEach(n => n.remove());
+          typingEl = null;
+          emptyEl.hidden = log.length > 0;
+          log.forEach(m => msgsEl.append(bubble(m)));
+        }
+        renderAll();
+        $("mChatClear").addEventListener("click", () => { log = []; save(); renderAll(); chatIn.focus({ preventScroll: true }); });
+
+        window.saraChatHook = (kind, text) => {
+          if (kind === "user") { add("user", text); if (active && screen !== "chat" && (!mapsWin || mapsWin.hidden)) show("chat"); }
+          else if (kind === "thinking") setTyping(true);
+          else if (kind === "reply") add("sara", text);
+          else if (kind === "error") add("sara", text, true);
+          else if (kind === "done") setTyping(false);
+        };
+
+        // ---- Mirrors: orb state, online status, greeting, voice errors
+        const orb = $("mOrb"), orbState = $("mOrbState"), noSignal = $("noSignal");
+        const STATE_TXT = { idle: "Ready", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking…" };
+        function syncState() {
+          const st = (noSignal && noSignal.dataset.state) || "idle";
+          orb.dataset.state = st; orbState.dataset.state = st;
+          orbState.textContent = STATE_TXT[st] || "Ready";
+          const on = st === "listening";
+          $("mHomeMic").classList.toggle("on", on); $("mChatMic").classList.toggle("on", on);
+          $("mHomeMic").setAttribute("aria-pressed", String(on)); $("mChatMic").setAttribute("aria-pressed", String(on));
+        }
+        if (noSignal) new MutationObserver(syncState).observe(noSignal, { attributes: true, attributeFilter: ["data-state"] });
+        syncState();
+
+        const connEl = $("connStatus");
+        function syncConn() {
+          const t = (connEl && connEl.textContent.trim()) || "ONLINE";
+          $("mStatusText").textContent = t;
+          $("mStatus").classList.toggle("off", t !== "ONLINE");
+        }
+        if (connEl) new MutationObserver(syncConn).observe(connEl, { childList: true, characterData: true, subtree: true });
+        syncConn();
+
+        function greet() {
+          let name = "";
+          try { name = (JSON.parse(localStorage.getItem("saraProfile") || "{}").name || "").trim(); } catch (e) {}
+          const h = new Date().getHours();
+          const part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+          const el = $("mHello");
+          el.textContent = part + (name ? ", " : "");
+          if (name) { const s = document.createElement("span"); s.textContent = name.slice(0, 24); el.append(s); }
+        }
+        greet();
+        window.addEventListener("storage", greet);
+        setInterval(greet, 10 * 60 * 1000);
+
+        const toast = $("mToast");
+        let toastTimer = null;
+        const statusEl2 = $("status");
+        if (statusEl2) new MutationObserver(() => {
+          if (!active) return;
+          const t = statusEl2.textContent.trim();
+          if (!/^(ERROR|VOICE UNSUPPORTED|MIC BLOCKED|NO MIC|NO SPEECH|NETWORK)/.test(t)) return;
+          toast.textContent = t.replace(/^ERROR:\\s*/, "");
+          toast.hidden = false;
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+        }).observe(statusEl2, { childList: true, characterData: true, subtree: true });
+
+        // Web pages / images SARA opens appear in the camera stage: show it.
+        const stage = $("stage");
+        if (stage) new MutationObserver(() => { if (active && !stage.hidden) openSheet("mSheetCamera"); })
+          .observe(stage, { attributes: true, attributeFilter: ["hidden"] });
+
+        // ---- Maps extras: back + current location
+        const back = $("mpBack");
+        if (back) back.addEventListener("click", () => { if (window.mapsBox) window.mapsBox.close(); });
+        const loc = $("mpLocFab");
+        if (loc) loc.addEventListener("click", () => { if (window.mapsBox) window.mapsBox.where(); });
+
+        // ---- Virtual keyboard & visual viewport
+        // iOS keeps the layout viewport when the keyboard opens; size the shell
+        // to the visible area instead. Skipped while the user is pinch-zoomed.
+        const vv = window.visualViewport;
+        let baseH = 0, baseW = 0;
+        const typing = () => { const a = document.activeElement; return !!a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !/^(checkbox|radio|range|button|submit)$/.test(a.type))); };
+        function fit() {
+          if (!active || !vv) return;
+          // The keyboard changes only the height; a new width means rotation/resize.
+          if (Math.abs(vv.width - baseW) > 40) { baseW = vv.width; baseH = 0; }
+          if (Math.abs(vv.scale - 1) > 0.01 || vv.height < 120) { root.style.removeProperty("--m-vvh"); root.style.removeProperty("--m-vvt"); return; }
+          baseH = Math.max(baseH, vv.height);
+          root.style.setProperty("--m-vvh", Math.round(vv.height) + "px");
+          root.style.setProperty("--m-vvt", Math.round(vv.offsetTop) + "px");
+          const kb = typing() && vv.height < baseH - 120;
+          if (kb !== root.classList.contains("m-kb")) { root.classList.toggle("m-kb", kb); if (kb) scrollChat(true); }
+        }
+        if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+        document.addEventListener("focusin", () => setTimeout(fit, 60));
+        document.addEventListener("focusout", () => setTimeout(fit, 60));
+        window.addEventListener("orientationchange", () => setTimeout(fit, 300));
+
+        // ---- Enter / leave the shell
+        function apply() {
+          if (MQ.matches === active) return;
+          active = MQ.matches;
+          movable.forEach(m => {
+            if (active) m.slot.append(m.el);
+            else m.mark.parentNode.insertBefore(m.el, m.mark.nextSibling);
+          });
+          if (active) { show(screen); fit(); }
+          else {
+            closeSheets();
+            delete root.dataset.mscreen;
+            root.classList.remove("m-kb");
+            root.style.removeProperty("--m-vvh"); root.style.removeProperty("--m-vvt");
+          }
+          window.dispatchEvent(new Event("resize"));
+        }
+        if (MQ.addEventListener) MQ.addEventListener("change", apply); else MQ.addListener(apply);
+        apply();
+        // Cloud mode: show the server notice as a static card in Settings.
+        document.addEventListener("DOMContentLoaded", () => {
+          const n = document.getElementById("saraCloudNote"), card = $("mCloudInfo");
+          if (!n || !card) return;
+          card.textContent = n.textContent.replace(/[×✕]/g, "").replace(/\\s+/g, " ").trim();
+          card.hidden = false;
+          if (active) n.remove();
+        });
+        // Skills examples on phones: close the Skills window and use the chat box.
+        function useExample(ex) {
+          const sk = $("skillsWin"), x = sk && sk.querySelector(".tw-x");
+          if (sk && !sk.hidden && x) x.click();
+          if (ex.run) { send(ex.text); return; }
+          show("chat");
+          chatIn.value = ex.text; grow();
+          chatIn.focus();
+          const m = ex.edit ? ex.text.match(/98X+|name@example[.]com|realme buds/) : null;
+          if (m) chatIn.setSelectionRange(m.index, m.index + m[0].length);
+          else chatIn.setSelectionRange(chatIn.value.length, chatIn.value.length);
+        }
+        window.saraApp = { show, openSheet, closeSheets, send, useExample, get active() { return active; }, get screen() { return screen; } };
       })();
 
       // On phones the cloud notice hides itself after a short while.
       // (The notice is added after this script, so wait for the page to finish.)
       document.addEventListener("DOMContentLoaded", () => {
         const n = document.getElementById("saraCloudNote");
-        if (n && window.matchMedia("(max-width: 767px)").matches) setTimeout(() => { if (n.isConnected) n.remove(); }, 12000);
+        if (n && window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)").matches) setTimeout(() => { if (n.isConnected) n.remove(); }, 12000);
       });
 
 
@@ -10284,6 +11308,7 @@ def create_app() -> FastAPI:
         }
 
         function useExample(ex) {
+          if (window.saraApp && window.saraApp.active) { window.saraApp.useExample(ex); return; }   // phone: use the chat
           const input = document.getElementById("cmdInput");
           if (!input) return;
           input.value = ex.text;
