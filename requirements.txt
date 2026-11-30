@@ -5,6 +5,8 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 anthropic>=0.40
+# SARA Friend (AI companion + camera AI Vision): Google Gemini, free tier. Needs GEMINI_API_KEY.
+google-genai>=1.0
 # Neural voices for /tts (the browser falls back to its own voice if this fails).
 edge-tts>=6
 # IANA time zones for "time in <city>" on slim Linux images.

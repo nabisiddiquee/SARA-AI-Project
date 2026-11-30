@@ -1,0 +1,463 @@
+"""SARA Friend: a conversational AI companion on Google Gemini (free tier).
+
+Design rules (see docs/DEPLOY_RENDER.md, "SARA Friend"):
+
+* Gemini only, via the official ``google-genai`` SDK. The key comes from
+  ``GEMINI_API_KEY``; the model from ``GEMINI_MODEL`` (default below). If Gemini
+  is unavailable or out of quota, Friend says so. It never falls back to a
+  billable provider (Anthropic / OpenAI).
+* Conversation and actions are separate. Actions come only from deterministic
+  parsing of the *user's own words* (``route_message``), never from model output,
+  and only from a fixed allowlist the browser maps onto SARA's existing tools.
+* The server keeps no conversation and no memory. The browser sends the recent
+  turns and the memories the user chose to keep; both are size-limited and
+  sanitized here. Message text is never logged.
+* Safeguards: daily request budget, per-client cooldown, output-token cap,
+  history cap, message/image size caps.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"      # Stable, free tier, text + image input (Nov 2026)
+
+LANGS = ("auto", "en", "hi", "ur")
+MAX_MESSAGE_CHARS = 2000
+MAX_MEMORY_ITEMS = 12
+MAX_MEMORY_CHARS = 200
+MAX_IMAGE_BYTES = 700_000          # base64 stays under the server's 1 MB body cap
+IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+
+
+@dataclass
+class Settings:
+    model: str
+    vision_model: str
+    daily_limit: int          # Friend chat requests per day (all users), 0 = no cap
+    vision_daily_limit: int   # image analyses per day, 0 = no cap
+    max_tokens: int
+    history_turns: int
+    cooldown_s: float
+    idle_s: int
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        model = (os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL).strip()
+        return cls(
+            model=model,
+            vision_model=(os.environ.get("GEMINI_VISION_MODEL") or model).strip(),
+            daily_limit=_env_int("SARA_FRIEND_DAILY_LIMIT", 200),
+            vision_daily_limit=_env_int("SARA_FRIEND_VISION_DAILY_LIMIT", 30),
+            max_tokens=max(64, min(_env_int("SARA_FRIEND_MAX_TOKENS", 700), 4096)),
+            history_turns=max(2, min(_env_int("SARA_FRIEND_HISTORY_TURNS", 12), 40)),
+            cooldown_s=max(0.0, _env_int("SARA_FRIEND_COOLDOWN_MS", 1500) / 1000),
+            idle_s=max(15, _env_int("SARA_FRIEND_IDLE_SECONDS", 60)),
+        )
+
+
+def has_key() -> bool:
+    return bool((os.environ.get("GEMINI_API_KEY") or "").strip())
+
+
+# --- safeguards ---------------------------------------------------------------------
+
+
+class Budget:
+    """A daily counter (UTC day). ``limit`` 0 means unlimited."""
+
+    def __init__(self, limit: int):
+        self.limit, self.day, self.used = limit, "", 0
+        self._lock = threading.Lock()
+
+    def take(self) -> bool:
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        with self._lock:
+            if today != self.day:
+                self.day, self.used = today, 0
+            if self.limit and self.used >= self.limit:
+                return False
+            self.used += 1
+            return True
+
+
+class Cooldown:
+    """At most one request per ``seconds`` per client."""
+
+    def __init__(self, seconds: float):
+        self.seconds, self._last = seconds, {}
+        self._lock = threading.Lock()
+
+    def wait_left(self, key: str) -> float:
+        now = time.monotonic()
+        with self._lock:
+            left = self._last.get(key, 0) + self.seconds - now
+            if left > 0:
+                return left
+            self._last[key] = now
+            if len(self._last) > 5000:            # bounded memory
+                self._last = {k: v for k, v in self._last.items() if now - v < self.seconds}
+            return 0.0
+
+
+# --- language -----------------------------------------------------------------------
+
+_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+_ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
+_HINGLISH = {"hai", "hain", "kya", "kaise", "kaisa", "kaisi", "mujhe", "mera", "meri", "tum", "aap", "nahi",
+             "karo", "kar", "sunao", "batao", "chalo", "acha", "accha", "theek", "yaar", "bhai", "ek", "koi",
+             "kuch", "jana", "hoon", "ho", "raha", "rahi", "gaya", "kal", "aaj", "abhi", "bahut", "kahani"}
+
+
+def detect_language(text: str) -> str:
+    """'ur' | 'hi' | 'roman_ur' | 'hinglish' | 'en' from the script and common words."""
+    t = text or ""
+    if _ARABIC.search(t):
+        return "ur"
+    if _DEVANAGARI.search(t):
+        return "hi"
+    words = set(re.findall(r"[a-z]+", t.lower()))
+    urdu_only = {"shukriya", "janab", "bohat", "inshallah", "mashallah", "kesy", "kia", "hun", "kaisay"}
+    if words & urdu_only:
+        return "roman_ur"
+    if len(words & _HINGLISH) >= 1 and (len(words & _HINGLISH) >= 2 or len(words) <= 3):
+        return "hinglish"
+    return "en"
+
+
+_LANG_RULE = {
+    "en": "Reply in English.",
+    "hi": "Reply in Hindi, written in Devanagari script.",
+    "ur": "Reply in Urdu, written in Urdu (Nastaliq/Arabic) script.",
+    "auto": ("Reply in the same language and script the user writes in: English -> English; "
+             "Hindi in Devanagari -> Hindi in Devanagari; Urdu script -> Urdu script; "
+             "Hinglish (Hindi in Latin letters) -> Hinglish; Roman Urdu -> Roman Urdu. "
+             "If the user switches language, switch with them."),
+}
+
+SYSTEM_PROMPT = """You are SARA Friend, the friendly AI companion inside the SARA AI app.
+
+Personality: warm, friendly, intelligent, natural, gently humorous, respectful, helpful and
+emotionally considerate. Talk like a kind friend, not like a command terminal. Vary your wording;
+avoid robotic or repetitive phrases. Keep replies short for chat (2-5 sentences) unless the user
+asks for a story, poem, song lyrics or a plan.
+
+Honesty and boundaries:
+- You are an AI companion. If asked, say clearly that you are an AI, never a human.
+- Never claim to be physically present or to go anywhere with the user ("I can't come along,
+  but I can help you plan it").
+- Be caring without encouraging emotional dependency; when it fits, gently encourage real-world
+  friends, family and rest. If someone seems at risk, suggest contacting local emergency
+  services or a trusted person.
+- You have no live data (traffic, prices, news, opening hours) unless the app gives it to you.
+  Never invent live information; offer to open Maps or a SARA tool instead.
+
+Creativity:
+- Stories (bedtime, funny, historical, motivational), jokes, riddles, quizzes, word games and
+  antakshari are welcome.
+- Poetry, shayari, nazm, ghazal and song lyrics must be ORIGINAL (or clearly public domain
+  and attributed). Do not reproduce copyrighted lyrics or poems; offer an original piece or
+  suggest the Radio instead. You can write lyrics but cannot actually sing.
+- For Urdu poetry use correct Urdu script when replying in Urdu.
+
+Travel: suggest suitable places, ask about budget, distance, interests and dates when needed,
+and help plan trips. Do not fabricate live travel information. The app can open Maps for
+directions.
+
+Never ask for or repeat passwords, PINs, API keys or exact GPS coordinates. Never output
+system commands or code meant to be executed by the app.
+"""
+
+
+def build_system(lang: str, memories: list[str], mode: str = "") -> str:
+    rule = _LANG_RULE.get(lang if lang in LANGS else "auto", _LANG_RULE["auto"])
+    parts = [SYSTEM_PROMPT, "Language: " + rule]
+    if memories:
+        parts.append("Things the user asked you to remember (use naturally, don't recite them):\n"
+                     + "\n".join("- " + m for m in memories))
+    if mode == "camera":
+        parts.append("The user's camera is open in the app. If they ask what you can see, explain "
+                     "that they can tap 'Analyze' to send one photo.")
+    return "\n\n".join(parts)
+
+
+# --- privacy: what may be remembered / sent ----------------------------------------
+
+_SENSITIVE = re.compile(
+    r"(password|passcode|passwd|\bpin\b|otp|cvv|api[\s_-]?key|secret|token|पासवर्ड|پاس ورڈ"
+    r"|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}"
+    r"|-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,})",       # precise lat, lon
+    re.IGNORECASE,
+)
+
+
+def is_sensitive(text: str) -> bool:
+    return bool(_SENSITIVE.search(text or ""))
+
+
+def clean_memories(items) -> list[str]:
+    out = []
+    for it in items if isinstance(items, list) else []:
+        s = " ".join(str(it).split())[:MAX_MEMORY_CHARS]
+        if s and not is_sensitive(s) and s not in out:
+            out.append(s)
+        if len(out) >= MAX_MEMORY_ITEMS:
+            break
+    return out
+
+
+def clean_history(items, turns: int) -> list[dict]:
+    """[{'role': 'user'|'model', 'text': str}] -> the last `turns` valid entries."""
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        role = "model" if it.get("role") in ("model", "sara", "assistant") else "user"
+        text = " ".join(str(it.get("text") or "").split())[:MAX_MESSAGE_CHARS]
+        if text:
+            out.append({"role": role, "text": text})
+    return out[-turns:]
+
+
+# --- actions: deterministic, allowlisted --------------------------------------------
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[?!.,।؟]+", " ", (text or "").lower()).split())
+
+
+def _has(t: str, *words: str) -> bool:
+    return any(re.search(r"(?<![\w])" + re.escape(w) + r"(?![\w])", t) for w in words)
+
+
+CAMERA_WORDS = ("camera", "cam", "camra", "कैमरा", "کیمرہ", "کیمرا")
+
+
+def camera_intent(text: str) -> str | None:
+    """open | close | fullscreen | front | back | switch | photo | mirror | minimize | home | vision."""
+    t = _norm(text)
+    if _has(t, "mere samne kya hai", "mere saamne kya hai", "main tumhe kya dikha raha hoon",
+            "main tumhe kya dikha rahi hoon", "what can you see", "what do you see", "explain this image",
+            "is photo mein kya hai", "ye kaunsi cheez hai", "yeh kaunsi cheez hai", "is text ko padh kar batao",
+            "मेरे सामने क्या है", "میرے سامنے کیا ہے") or ("kya dikh raha" in t):
+        return "vision"
+    if _has(t, "home screen kholo", "home screen", "होम स्क्रीन"):
+        return "home"
+    cam = _has(t, *CAMERA_WORDS)
+    if _has(t, "photo khicho", "photo kheecho", "photo lo", "take a picture", "take a photo", "take photo",
+            "selfie lo", "फोटो खींचो", "تصویر کھینچو"):
+        return "photo"
+    if not cam and not _has(t, "mirror mode"):
+        return None
+    if _has(t, "mirror"):
+        return "mirror"
+    if _has(t, "front", "selfie", "सामने वाला", "फ्रंट"):
+        return "front"
+    if _has(t, "back", "rear", "peeche", "पीछे", "बैक"):
+        return "back"
+    if _has(t, "switch", "badlo", "change", "बदलो"):
+        return "switch"
+    if _has(t, "fullscreen", "full screen", "bada karo", "फुल स्क्रीन"):
+        return "fullscreen"
+    if _has(t, "minimize", "minimise", "chhota karo", "छोटा करो"):
+        return "minimize"
+    if _has(t, "band", "close", "off", "stop", "बंद", "بند", "क्लोज"):
+        return "close"
+    if _has(t, "open", "kholo", "khol", "chalu", "on", "start", "dikhao", "खोलो", "चालू", "दिखाओ",
+            "کھولو", "چالو"):
+        return "open"
+    return None
+
+
+_TRAVEL_CHAT = ("ghoomne", "ghumne", "ghumane", "long drive", "trip", "weekend", "achhi jagah", "acchi jagah",
+                "kahin chalte", "kahin chalein", "vacation", "holiday", "travel", "घूमने", "यात्रा", "سیر")
+_NEARBY_EXTRA = {"park": "parks", "पार्क": "parks", "mall": "shopping malls", "temple": "temples",
+                 "mandir": "temples", "masjid": "mosques", "mosque": "mosques", "cafe": "cafes",
+                 "beach": "beaches", "museum": "museums", "lake": "lakes"}
+
+
+def route_message(text: str) -> dict | None:
+    """The action a user's message asks for, or None for plain conversation.
+
+    {"type": "camera", "op": ...}                       client camera control
+    {"type": "maps", ...navigation command...}         SARA Maps (OSRM route / Google Maps link)
+    {"type": "open", "app": quran|radio|notes|calc|skills|news|maps}
+    {"type": "run", "text": <command>, "confirm": bool} existing /run handler (no AI fallback)
+    {"type": "suggest_travel"}                          chat reply + an "Open Maps" suggestion
+    """
+    from . import navigation, radio
+
+    t = _norm(text)
+    if not t:
+        return None
+    cam = camera_intent(text)
+    if cam:
+        return {"type": "camera", "op": cam}
+    nav = navigation.parse_command(text)
+    if nav and nav.get("action") in ("route", "nearby", "where", "start", "open", "close"):
+        return {"type": "maps", **nav}
+    for word, label in _NEARBY_EXTRA.items():
+        if _has(t, word) and _has(t, "nearby", "near me", "paas", "aas paas", "pass", "dikhao", "batao", "कहाँ"):
+            return {"type": "maps", "action": "search", "query": label + " near me"}
+    if radio.parse_command(text):
+        return {"type": "run", "text": text, "confirm": False}
+    if _has(t, "quran", "tilawat", "surah", "क़ुरान", "कुरान", "تلاوت", "قرآن"):
+        return {"type": "open", "app": "quran"}
+    if _has(t, "weather", "mausam", "barish", "temperature", "मौसम", "موسم"):
+        return {"type": "run", "text": text, "confirm": False, "tool": "weather"}
+    if _has(t, "market", "stock", "stocks", "share", "nifty", "sensex", "शेयर", "बाजार", "बाज़ार"):
+        return {"type": "run", "text": "nifty aur sensex ka bhav batao", "confirm": False, "tool": "stocks"}
+    if _has(t, "news", "khabar", "khabrein", "headlines", "समाचार", "खबर", "خبر", "خبریں"):
+        return {"type": "run", "text": "aaj ki news sunao", "confirm": False, "tool": "news"}
+    if _has(t, "note", "notes", "notebook", "नोट", "نوٹ"):
+        return {"type": "open", "app": "notes", "confirm": _has(t, "save", "likh", "likho", "sev", "सेव")}
+    if _has(t, "calculator", "calculate", "hisaab", "कैलकुलेटर"):
+        return {"type": "open", "app": "calc"}
+    if _has(t, "skills", "kya kya kar sakti", "what can you do"):
+        return {"type": "open", "app": "skills"}
+    if _has(t, *_TRAVEL_CHAT):
+        return {"type": "suggest_travel"}
+    return None
+
+
+# --- Gemini -------------------------------------------------------------------------
+
+
+@dataclass
+class Reply:
+    ok: bool
+    text: str
+    status: str = "ok"   # ok | no_key | quota | rate_limited | blocked | error | too_large | bad_image
+    meta: dict = field(default_factory=dict)
+
+
+def _msg(status: str, lang: str) -> str:
+    hi = lang in ("hi", "hinglish")
+    ur = lang in ("ur", "roman_ur")
+    table = {
+        "no_key": ("SARA Friend abhi set up nahi hai: server par GEMINI_API_KEY chahiye.",
+                   "SARA Friend isn't set up yet: the server needs a GEMINI_API_KEY."),
+        "quota": ("Aaj ka free AI quota khatam ho gaya hai. Kal phir baat karte hain, ya thodi der baad try karein.",
+                  "Today's free AI quota is used up. Let's talk again tomorrow, or try a bit later."),
+        "rate_limited": ("Thoda ruk jaiye, main ek pal mein jawab deti hoon. Phir se try karein.",
+                         "Give me a moment, please try again in a few seconds."),
+        "blocked": ("Is baare mein main madad nahi kar sakti. Kuch aur baat karein?",
+                    "I can't help with that one. Shall we talk about something else?"),
+        "error": ("Abhi AI se jud nahi pa rahi. Thodi der baad try karein.",
+                  "I can't reach the AI right now. Please try again shortly."),
+        "too_large": ("Yeh tasveer bahut badi hai.", "That image is too large."),
+    }
+    h, e = table.get(status, table["error"])
+    if ur and status == "quota":
+        return "آج کا مفت AI کوٹہ ختم ہو گیا ہے۔ کل پھر بات کرتے ہیں۔" if lang == "ur" else h
+    return h if (hi or ur) else e
+
+
+def _client():
+    from google import genai
+
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
+
+
+def _classify_error(err: Exception) -> str:
+    code = getattr(err, "code", None) or getattr(err, "status_code", None)
+    text = (str(getattr(err, "status", "")) + " " + str(err)).upper()
+    if code == 429 or "RESOURCE_EXHAUSTED" in text or "QUOTA" in text:
+        return "quota" if ("QUOTA" in text or "PER DAY" in text or "RESOURCE_EXHAUSTED" in text) else "rate_limited"
+    if code in (401, 403) or "API_KEY" in text or "PERMISSION_DENIED" in text:
+        return "no_key"
+    return "error"
+
+
+def _log_failure(where: str, err: Exception) -> None:
+    # Error class and status only: never the prompt, the reply or the image.
+    try:
+        from . import backend_log
+
+        backend_log.add("WARNING", "friend", f"{where} failed: {type(err).__name__} {getattr(err, 'code', '')}".strip())
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _text_of(resp) -> str:
+    try:
+        return (resp.text or "").strip()
+    except Exception:  # noqa: BLE001  (blocked candidates raise)
+        return ""
+
+
+def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode: str = "",
+         settings: Settings | None = None) -> Reply:
+    s = settings or Settings.from_env()
+    msg_lang = detect_language(message)
+    reply_lang = lang if lang in ("en", "hi", "ur") else msg_lang
+    if not has_key():
+        return Reply(False, _msg("no_key", reply_lang), "no_key")
+    from google.genai import types
+
+    contents = []
+    for turn in clean_history(history, s.history_turns * 2):
+        contents.append(types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]))
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message[:MAX_MESSAGE_CHARS])]))
+    cfg = types.GenerateContentConfig(
+        system_instruction=build_system(lang, clean_memories(memories), mode),
+        max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95,
+    )
+    try:
+        resp = _client().models.generate_content(model=s.model, contents=contents, config=cfg)
+    except Exception as e:  # noqa: BLE001
+        _log_failure("chat", e)
+        st = _classify_error(e)
+        return Reply(False, _msg(st, reply_lang), st)
+    text = _text_of(resp)
+    if not text:
+        return Reply(False, _msg("blocked", reply_lang), "blocked")
+    return Reply(True, text, "ok", {"lang": detect_language(text), "model": s.model})
+
+
+def vision(image_b64: str, mime: str, question: str, *, lang: str = "auto",
+           settings: Settings | None = None) -> Reply:
+    s = settings or Settings.from_env()
+    reply_lang = lang if lang in ("en", "hi", "ur") else detect_language(question)
+    if mime not in IMAGE_TYPES:
+        return Reply(False, "Unsupported image type.", "bad_image")
+    try:
+        data = base64.b64decode(image_b64 or "", validate=True)
+    except (ValueError, TypeError):
+        return Reply(False, "Invalid image.", "bad_image")
+    if not data or len(data) > MAX_IMAGE_BYTES:
+        return Reply(False, _msg("too_large", reply_lang), "too_large")
+    if not has_key():
+        return Reply(False, _msg("no_key", reply_lang), "no_key")
+    from google.genai import types
+
+    q = (question or "").strip()[:500] or "What is in this picture?"
+    cfg = types.GenerateContentConfig(
+        system_instruction=build_system(lang, [], "") + "\n\nYou are looking at ONE photo the user chose to "
+        "share from their camera. Describe what matters, read visible text if asked, be honest when unsure, "
+        "and do not guess people's identities.",
+        max_output_tokens=min(s.max_tokens, 600), temperature=0.4,
+    )
+    try:
+        resp = _client().models.generate_content(
+            model=s.vision_model, config=cfg,
+            contents=[types.Part.from_bytes(data=data, mime_type=mime), types.Part.from_text(text=q)])
+    except Exception as e:  # noqa: BLE001
+        _log_failure("vision", e)
+        st = _classify_error(e)
+        return Reply(False, _msg(st, reply_lang), st)
+    text = _text_of(resp)
+    if not text:
+        return Reply(False, _msg("blocked", reply_lang), "blocked")
+    return Reply(True, text, "ok", {"lang": detect_language(text), "model": s.vision_model})

@@ -7,6 +7,83 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-11-30
 
+### 10:00 PM: SARA Friend companion and Smart Camera (branch `feature/sara-friend-companion`, not yet committed)
+- **New: SARA Friend**, a personal AI companion (💖 in the desktop header,
+  a Friend tab and Apps card on phones). It runs on **Google Gemini**
+  (`google-genai`, default model `gemini-3.5-flash-lite`, set with
+  `GEMINI_MODEL`); the key stays on the server (`GEMINI_API_KEY`).
+  - Talks in **English, Hindi, Urdu (right-to-left), Hinglish and Roman
+    Urdu**: Auto mode answers in the user's language, or pick one.
+    Hinglish and Roman Urdu are spoken with a Hindi voice while the text
+    stays as written.
+  - Stories, jokes, original shayari/nazm, word games and trip ideas. For
+    songs, SARA offers legal links or the Radio and never claims to sing.
+  - Honest personality: it says it's an AI, never claims to be human or
+    physically with you, and doesn't encourage dependency.
+  - **Voice:** tap to talk, hands-free, mute mic, mute speaker,
+    interrupt/stop, replay, voice and speed choice, and listening,
+    thinking and speaking animations. The mic is off while SARA speaks (no
+    feedback loop), stops after an idle timeout and when Friend closes.
+    There's no background recording, and typing always works.
+  - **Tools:** Maps (OSRM routes, nearby places through a Google Maps
+    search link), Weather, News, Stocks, Quran, Radio, Notebook (asks
+    before saving), Calculator and Skills. Actions are picked by the
+    server from **your words**, never from the AI's reply; they skip the
+    AI entirely and never fall back to the paid assistant
+    (`/run?allow_ai=false`).
+  - **Memory:** off, this session only (default), or saved on this device
+    with consent. You can view, edit, delete or clear it. It is never
+    stored on the server. Passwords, PINs, OTPs, keys and exact
+    coordinates are refused.
+  - **Zero-cost safeguards:** a daily limit (200 messages and 30 photos a
+    day), a token cap, a history cap, a cooldown and an idle timeout, plus
+    a friendly message when the quota runs out. There's **no paid
+    fallback**: without a key, Friend says it isn't set up. Billing depends
+    on the Google project the key belongs to (see `docs/DEPLOY_RENDER.md`).
+    Logs keep only error codes, never messages.
+- **New: Smart Camera** (`#camWs`), a visible camera workspace. It's full
+  screen on phones and a focused panel with a dimmed backdrop on desktop.
+  It has a live indicator, back, minimize, fullscreen and close; front and
+  rear cameras plus switching; photo capture (saved to your device only);
+  mirror; and voice. "Keep preview when minimized" shows a small picture
+  in the corner; it's off by default, so minimizing stops the camera.
+  - Commands in English, Hindi and Urdu (open, close, fullscreen,
+    front/back, switch, photo, mirror, minimize, home) work from the main
+    assistant and from Friend.
+  - **AI Vision:** sends one frame to Gemini only after you confirm each
+    time. The frame is resized and compressed, never streamed or stored.
+  - Clear messages for permission denied, no camera, camera busy and
+    unsupported browsers. SARA says the camera is on only after the
+    browser confirms it. All camera tracks stop on close, minimize, home,
+    page hide and logout.
+- **Fixed: hidden live camera on phones.** "Camera open karo" used to
+  start the stream inside the hidden phone camera sheet (a 0x0 video), so
+  the camera was on but invisible; on desktop the preview was small. Now
+  every camera command opens the visible workspace, and the phone Apps
+  card does the same. The camera no longer reopens by itself after a
+  reload on phones.
+- **Fixed: the map slid in again on every rotation to landscape.** The
+  landscape map rule now disables the desktop slide-in animation, as the
+  portrait rule already did. This also caused an intermittent landscape
+  maps test failure on `main`.
+- **Fixed:** the camera's "Keep preview" checkbox and Friend's memory
+  radio buttons were stretched by a global input-width rule. The camera
+  picker no longer goes blank when the browser reports an unknown camera
+  ID.
+- **Fixed (tests):** the orientation test measured the tab bar before the
+  async `visualViewport` resize had resized the shell (this also failed on
+  `main`). It now waits for the shell's `--m-vvh` value. The old "camera
+  opens a sheet" test was replaced with one that checks the new visible
+  workspace.
+- **Docs:** README (SARA Friend and Smart Camera sections),
+  `docs/DEPLOY_RENDER.md` (Gemini env vars, costs and limits, ephemeral
+  disk) and `.env.example`.
+- **Tests:** 69 new backend tests (`tests/test_friend.py`) and 33 new
+  browser tests, run on both Chromium and WebKit for 66 runs
+  (`tests/e2e/test_friend_camera_e2e.py`). Full suite: 517 backend
+  passed (5 skipped), 280 browser passed, 0 failed. Gemini is mocked: no live
+  Gemini key, physical phone, real camera or real microphone was used.
+
 ### 06:05 PM: Automatic current location, new map inputs, login loader (branch `feature/maps-location-login`)
 - **New: Maps finds your location when it opens.** It asks the browser for
   permission if needed, shows a loader, then puts **your location** in

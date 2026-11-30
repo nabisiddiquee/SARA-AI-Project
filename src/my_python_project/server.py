@@ -408,7 +408,7 @@ def create_app() -> FastAPI:
     # Endpoints that call an AI model or a third-party service.
     _heavy_paths = {"/run", "/tts", "/remote/say", "/ac/ask", "/profile/lookup",
                     "/news/article", "/yt/search", "/geo/reverse", "/radio/stations",
-                    "/maps/route"}
+                    "/maps/route", "/friend/chat", "/friend/vision"}
     _ai_paths = {"/run", "/remote/say", "/ac/ask"}
     _max_body = 1_000_000 if is_cloud else 0       # bytes; 0 = no limit
 
@@ -669,6 +669,95 @@ def create_app() -> FastAPI:
             if not _nav.is_valid_maps_url(result.get(key) or ""):
                 result[key] = None
         return result
+
+    # --- SARA Friend (Gemini companion) -------------------------------------------
+    # The browser keeps the conversation and memories; the server keeps neither and
+    # never logs message text. Actions come only from parsing the user's own words.
+    from . import friend as _friend
+
+    _friend_settings = _friend.Settings.from_env()
+    _friend_budget = _friend.Budget(_friend_settings.daily_limit)
+    _vision_budget = _friend.Budget(_friend_settings.vision_daily_limit)
+    _friend_cool = _friend.Cooldown(_friend_settings.cooldown_s)
+    _FRIEND_HTTP = {"ok": 200, "no_key": 200, "blocked": 200, "quota": 429, "rate_limited": 429,
+                    "too_large": 413, "bad_image": 400, "error": 503}
+
+    @app.get("/friend/config")
+    def friend_config():
+        s = _friend_settings
+        return {"enabled": _friend.has_key(), "model": s.model, "vision_model": s.vision_model,
+                "max_history_turns": s.history_turns, "idle_seconds": s.idle_s,
+                "daily_limit": s.daily_limit, "vision_daily_limit": s.vision_daily_limit,
+                "max_memories": _friend.MAX_MEMORY_ITEMS, "max_image_bytes": _friend.MAX_IMAGE_BYTES}
+
+    def _friend_gate(request: Request, budget):
+        left = _friend_cool.wait_left(_ip(request))
+        if left > 0:
+            return JSONResponse({"ok": False, "status": "rate_limited", "retry_after": round(left, 1),
+                                 "text": "Ek pal ruk jaiye... · One moment, please."}, status_code=429)
+        if not budget.take():
+            return JSONResponse({"ok": False, "status": "quota", "text": _friend._msg("quota", "en"),
+                                 "text_hi": _friend._msg("quota", "hi")}, status_code=429)
+        return None
+
+    @app.post("/friend/chat")
+    async def friend_chat(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+        message = " ".join(str(body.get("message") or "").split())[:_friend.MAX_MESSAGE_CHARS]
+        if not message:
+            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+        lang = str(body.get("lang") or "auto")
+        lang = lang if lang in _friend.LANGS else "auto"
+        action = _friend.route_message(message)
+        if action and action.get("type") == "maps" and action.get("action") == "search":
+            action["google_url"] = _nav.search_url(action["query"])
+        if action and action.get("type") != "suggest_travel":
+            # A tool request: the browser runs it with SARA's existing handlers. No AI call.
+            return {"ok": True, "status": "action", "action": action, "lang": _friend.detect_language(message)}
+        gate = _friend_gate(request, _friend_budget)
+        if gate is not None:
+            return gate
+        reply = await run_in_threadpool(
+            _friend.chat, message, history=body.get("history"), lang=lang,
+            memories=body.get("memories"), mode="camera" if body.get("camera") else "",
+            settings=_friend_settings)
+        out = {"ok": reply.ok, "status": reply.status, "text": reply.text, **reply.meta}
+        if action:
+            out["suggest"] = [{"type": "open", "app": "maps", "label": "Open Maps"}]
+        return JSONResponse(out, status_code=_FRIEND_HTTP.get(reply.status, 503))
+
+    @app.post("/friend/vision")
+    async def friend_vision(request: Request):
+        """Analyse ONE photo the user explicitly chose to share. Nothing is stored or logged."""
+        from starlette.concurrency import run_in_threadpool
+
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+        if body.get("consent") is not True:
+            return JSONResponse({"ok": False, "status": "consent_required"}, status_code=400)
+        image = str(body.get("image") or "")
+        if len(image) > _friend.MAX_IMAGE_BYTES * 4 // 3 + 16:
+            return JSONResponse({"ok": False, "status": "too_large"}, status_code=413)
+        gate = _friend_gate(request, _vision_budget)
+        if gate is not None:
+            return gate
+        reply = await run_in_threadpool(
+            _friend.vision, image, str(body.get("mime") or ""), str(body.get("question") or ""),
+            lang=str(body.get("lang") or "auto"), settings=_friend_settings)
+        code = _FRIEND_HTTP.get(reply.status, 503)
+        return JSONResponse({"ok": reply.ok, "status": reply.status, "text": reply.text, **reply.meta},
+                            status_code=code)
 
     @app.get("/maps/nearby")
     def maps_nearby(category: str):
@@ -4159,6 +4248,7 @@ def create_app() -> FastAPI:
         .maps-win:not([hidden]) {
           inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important;
           border-radius: 0; display: grid !important;
+          animation: none;   /* as in portrait: rotating must not replay the desktop slide-in */
           grid-template-columns: minmax(250px, 42%) minmax(0, 1fr);
           grid-template-rows: auto auto auto minmax(0, 1fr);
         }
@@ -4337,7 +4427,7 @@ def create_app() -> FastAPI:
 
         /* --- Bottom tab bar ------------------------------------------------ */
         .m-tabbar {
-          flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr);
+          flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, 1fr);
           min-height: var(--m-tab-h); padding: 0 var(--m-sar) var(--m-sab) var(--m-sal); box-sizing: content-box;
           border-top: 1px solid var(--m-line);
           background: rgba(6, 12, 22, 0.88); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -4466,6 +4556,7 @@ def create_app() -> FastAPI:
         .ic-camera { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
         .ic-logs { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
         .ic-settings { background: rgba(148, 163, 184, 0.15); color: #e2e8f0; }
+        .ic-friend { background: rgba(244, 114, 182, 0.16); color: #f9a8d4; }
         :root[data-theme="light"] .m-ic { filter: saturate(1.6) brightness(0.75); }
 
         /* --- Chat ---------------------------------------------------------- */
@@ -4623,7 +4714,7 @@ def create_app() -> FastAPI:
         #mSheetLogs #logs, #mSheetLogs .be-logs { max-height: 40vh; }
 
         /* --- Tool windows (Quran, Radio, Skills, Notebook, Calculator) ------ */
-        .tool-win:not(.maps-win) {
+        .tool-win:not(.maps-win):not(.friend-win) {
           inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
           width: auto !important; height: auto !important; max-width: none !important; max-height: none !important;
           border-radius: 0 !important; border: 0 !important; transform: none !important;
@@ -4781,6 +4872,219 @@ def create_app() -> FastAPI:
         .m-msg { max-width: 72%; }
       }
 
+
+      /* ===================================================================== */
+      /* SARA Friend (companion) and the Smart Camera workspace.               */
+      /* Both are hidden until opened, so the dashboard layout is unchanged.   */
+      /* ===================================================================== */
+      .friend-win {
+        --fr-bg: #070d19; --fr-surface: rgba(17, 27, 46, 0.85); --fr-surface-2: rgba(24, 37, 61, 0.95);
+        --fr-line: rgba(148, 163, 184, 0.18); --fr-text: #e8eef7; --fr-muted: #93a3b8;
+        --fr-accent: #f472b6; --fr-accent-2: #a78bfa;
+        --fr-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Nastaliq Urdu", Arial, sans-serif;
+        width: min(880px, calc(100vw - 32px)); height: min(740px, calc(100vh - 90px)); top: 70px; left: calc(50% - min(440px, 50vw - 16px));
+        background: radial-gradient(120% 70% at 50% -10%, rgba(244, 114, 182, 0.12), transparent 60%), var(--fr-bg) !important;
+        color: var(--fr-text); font-family: var(--fr-font); overflow: hidden;
+      }
+      :root[data-theme="light"] .friend-win {
+        --fr-bg: #f6f2fb; --fr-surface: rgba(255, 255, 255, 0.92); --fr-surface-2: #ffffff;
+        --fr-line: rgba(15, 23, 42, 0.12); --fr-text: #1e1b2e; --fr-muted: #5b5670; --fr-accent: #db2777; --fr-accent-2: #7c3aed;
+      }
+      .friend-win button, .friend-win select, .friend-win input, .friend-win textarea { font-family: var(--fr-font); }
+      .fr-head { gap: 8px; cursor: move; }
+      .fr-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; }
+      .fr-title b { font-size: 15px; letter-spacing: 0.3px; color: var(--fr-text); }
+      .fr-title small { font-size: 11.5px; color: var(--fr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cam-open #saraCloudNote { display: none !important; }
+      .friend-win .fr-lang { width: auto !important; flex: 0 0 auto; max-width: 104px; }
+      .fr-lang { height: 34px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; font-size: 13px; }
+      .fr-ibtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--fr-line);
+        background: var(--fr-surface); color: var(--fr-text); cursor: pointer; flex: 0 0 auto; }
+      .fr-ibtn svg { width: 19px; height: 19px; }
+      .fr-ibtn:disabled { opacity: 0.4; cursor: default; }
+      .fr-ibtn .fr-slash { display: none; }
+      .fr-ibtn[aria-pressed="true"] { border-color: #f87171; color: #f87171; }
+      .fr-ibtn[aria-pressed="true"] .fr-slash { display: inline; }
+      .fr-back { display: none; border: 0; background: none; }
+      .friend-win .tw-x { color: var(--fr-muted); }
+      .fr-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .fr-stage { flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 12px 16px 6px; }
+      .fr-orb { --s: 76px; position: relative; flex: 0 0 auto; width: var(--s); height: var(--s); border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer; }
+      .fr-ring { position: absolute; border-radius: 50%; pointer-events: none; }
+      .fr-ring.r1 { inset: 0; border: 1.5px solid transparent; border-top-color: var(--fr-accent); border-right-color: rgba(244, 114, 182, 0.25); animation: frSpin 5s linear infinite; }
+      .fr-ring.r2 { inset: 9%; border: 1px solid rgba(167, 139, 250, 0.45); animation: frPing 3.2s ease-out infinite; }
+      .fr-core { position: absolute; inset: 16%; border-radius: 50%;
+        background: radial-gradient(circle at 34% 28%, #fde2f3 0%, #f9a8d4 14%, #e879f9 36%, #7c3aed 64%, #1e1b4b 100%);
+        box-shadow: 0 0 26px rgba(232, 121, 249, 0.45), inset 0 -8px 18px rgba(0, 0, 0, 0.45); animation: frBreath 4s ease-in-out infinite; }
+      .fr-wave { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 3px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+      .fr-wave i { width: 3px; height: 30%; border-radius: 2px; background: #fff; animation: frWave .9s ease-in-out infinite; }
+      .fr-wave i:nth-child(2) { animation-delay: -.15s; } .fr-wave i:nth-child(3) { animation-delay: -.3s; } .fr-wave i:nth-child(4) { animation-delay: -.45s; } .fr-wave i:nth-child(5) { animation-delay: -.6s; }
+      .fr-orb[data-state="listening"] .fr-wave, .fr-orb[data-state="speaking"] .fr-wave { opacity: 1; }
+      .fr-orb[data-state="listening"] .fr-ring.r2 { animation-duration: 1.1s; border-color: #22d3ee; }
+      .fr-orb[data-state="listening"] .fr-core { filter: hue-rotate(-60deg) saturate(1.2); }
+      .fr-orb[data-state="thinking"] .fr-ring.r1 { animation-duration: 1s; }
+      .fr-orb[data-state="thinking"] .fr-core { filter: hue-rotate(40deg); }
+      .fr-orb[data-state="speaking"] .fr-core { animation-duration: 1.1s; }
+      @keyframes frSpin { to { transform: rotate(360deg); } }
+      @keyframes frPing { 0% { transform: scale(.92); opacity: .9; } 100% { transform: scale(1.3); opacity: 0; } }
+      @keyframes frBreath { 50% { transform: scale(1.05); } }
+      @keyframes frWave { 0%, 100% { transform: scaleY(.45); } 50% { transform: scaleY(1.3); } }
+      .fr-state { display: flex; flex-direction: column; min-width: 0; }
+      .fr-state b { font-size: 15px; color: var(--fr-text); }
+      .fr-state small { font-size: 12.5px; color: var(--fr-muted); }
+      .fr-msgs { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 8px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+      .fr-empty { margin: auto 0; text-align: center; color: var(--fr-muted); font-size: 14px; padding: 8px; }
+      .fr-empty b { color: var(--fr-text); }
+      .fr-empty[hidden] { display: none; }
+      .fr-small { font-size: 12px; color: var(--fr-muted); margin: 4px 0; }
+      .fr-msg { max-width: 86%; display: flex; flex-direction: column; }
+      .fr-msg.user { align-self: flex-end; align-items: flex-end; }
+      .fr-msg.sara { align-self: flex-start; align-items: flex-start; }
+      .fr-bubble { padding: 10px 14px; border-radius: 18px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+      .fr-msg.user .fr-bubble { background: linear-gradient(135deg, #db2777, #7c3aed); color: #fff; border-bottom-right-radius: 6px; }
+      .fr-msg.sara .fr-bubble { background: var(--fr-surface-2); border: 1px solid var(--fr-line); color: var(--fr-text); border-bottom-left-radius: 6px; white-space: normal; }
+      .fr-msg.err .fr-bubble { border-color: rgba(248, 113, 113, 0.5); }
+      .fr-bubble p { margin: 0 0 6px; } .fr-bubble p:last-child { margin: 0; }
+      .fr-bubble[dir="rtl"], .fr-bubble.rtl { text-align: right; font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", var(--fr-font); line-height: 2; font-size: 16px; }
+      .fr-meta { font-size: 11px; color: var(--fr-muted); margin: 2px 6px 0; }
+      .fr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      .fr-actions button, .fr-actions a { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-accent); background: transparent; color: var(--fr-accent); font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+      .fr-typing { display: inline-flex; gap: 5px; padding: 3px 0; }
+      .fr-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-muted); animation: frDot 1.2s ease-in-out infinite; }
+      .fr-typing i:nth-child(2) { animation-delay: .15s; } .fr-typing i:nth-child(3) { animation-delay: .3s; }
+      @keyframes frDot { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+      .fr-quick { flex: 0 0 auto; display: flex; gap: 8px; padding: 6px 16px; overflow-x: auto; scrollbar-width: none; }
+      .fr-quick::-webkit-scrollbar { display: none; }
+      .fr-quick button { flex: 0 0 auto; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+      .fr-ctrls { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 16px; }
+      .fr-tog { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; }
+      .fr-tog[aria-pressed="true"] { background: var(--fr-accent); border-color: var(--fr-accent); color: #fff; }
+      .fr-confirm { margin: 4px 16px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--fr-accent); background: var(--fr-surface-2); }
+      .fr-confirm[hidden] { display: none; }
+      .fr-confirm p { margin: 0 0 8px; font-size: 14px; }
+      .fr-confirm div { display: flex; gap: 8px; }
+      .fr-confirm button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
+      .fr-confirm .fr-yes { background: var(--fr-accent); border-color: var(--fr-accent); color: #fff; }
+      .fr-bar { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 16px 14px; border-top: 1px solid var(--fr-line); }
+      .fr-bar textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 120px; resize: none; box-sizing: border-box; padding: 11px 14px; border-radius: 22px;
+        border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 15px; line-height: 1.35; outline: none; }
+      .fr-bar textarea:focus { border-color: var(--fr-accent); }
+      .fr-send { flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
+      .fr-send svg { width: 19px; height: 19px; }
+      .fr-mic { flex: 0 0 60px; width: 60px; height: 60px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; touch-action: none;
+        background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; box-shadow: 0 8px 24px rgba(236, 72, 153, 0.35); }
+      .fr-mic svg { width: 26px; height: 26px; }
+      .fr-mic[aria-pressed="true"] { animation: frMicPulse 1.2s ease-out infinite; background: linear-gradient(135deg, #06b6d4, #3b82f6); }
+      @keyframes frMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6); } 100% { box-shadow: 0 0 0 18px rgba(34, 211, 238, 0); } }
+      .fr-settings { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--fr-bg); }
+      .fr-settings[hidden] { display: none; }
+      .fr-set-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--fr-line); }
+      .fr-set-body { flex: 1; overflow-y: auto; padding: 8px 16px 20px; }
+      .fr-set-body h4 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--fr-muted); }
+      .fr-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
+      .fr-row select { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; }
+      .fr-row input[type=range] { flex: 1; accent-color: var(--fr-accent); }
+      .fr-mem-modes { display: grid; gap: 6px; font-size: 14px; }
+      .fr-mem-modes label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+      .fr-mem-modes input { width: 18px !important; height: 18px !important; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; }
+      .fr-mem-add { display: flex; gap: 8px; margin: 8px 0; }
+      .fr-mem-add input { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 10px; }
+      .fr-mem-add button, .fr-set-actions button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
+      .fr-mem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+      .fr-mem-list li { display: flex; gap: 6px; }
+      .fr-mem-list input { flex: 1; min-width: 0; min-height: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 10px; }
+      .fr-mem-list button { min-width: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: #f87171; cursor: pointer; }
+      .fr-set-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .fr-set-actions button { color: #f87171; }
+
+      /* --- Camera workspace ---------------------------------------------- */
+      .cam-backdrop:not([hidden]) { position: fixed; inset: 0; z-index: 1075; background: rgba(2, 6, 15, 0.72); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+      .cam-ws { --cw-bg: #05080f; --cw-bar: rgba(10, 16, 30, 0.96); --cw-text: #e8eef7; --cw-line: rgba(148, 163, 184, 0.2); --cw-btn: rgba(30, 41, 59, 0.9);
+        position: fixed; z-index: 1080; display: flex; flex-direction: column; overflow: hidden;
+        top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(1100px, 92vw); height: min(780px, 88vh);
+        border-radius: 18px; border: 1px solid var(--cw-line); background: var(--cw-bg); color: var(--cw-text); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+      :root[data-theme="light"] .cam-ws { --cw-bar: rgba(255, 255, 255, 0.97); --cw-text: #0f172a; --cw-line: rgba(15, 23, 42, 0.14); --cw-btn: #eef2f7; }
+      .cam-ws[hidden] { display: none; }
+      .cam-ws.max { inset: 0; top: 0; left: 0; transform: none; width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; border: 0; }
+      .cw-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--cw-bar); border-bottom: 1px solid var(--cw-line); }
+      .cw-sp { flex: 1; }
+      .cw-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--cw-text); cursor: pointer; }
+      .cw-btn svg { width: 22px; height: 22px; }
+      .cw-btn:hover { background: var(--cw-btn); }
+      .cw-close { color: #f87171; }
+      .cw-live { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 700; letter-spacing: .5px; }
+      .cw-live i { width: 10px; height: 10px; border-radius: 50%; background: #64748b; flex: 0 0 auto; }
+      .cw-live[data-on="1"] i { background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); animation: cwRec 1.4s ease-out infinite; }
+      .cw-live b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      @keyframes cwRec { 100% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } }
+      .cw-stage { position: relative; flex: 1; min-height: 0; background: #000; display: grid; place-items: center; overflow: hidden; }
+      .cw-stage video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+      .cw-stage video.mirror { transform: scaleX(-1); }
+      .cw-loading, .cw-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; color: #e2e8f0; }
+      .cw-loading[hidden], .cw-error[hidden] { display: none; }
+      .cw-spin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .25); border-top-color: #22d3ee; animation: frSpin .9s linear infinite; }
+      .cw-error b { font-size: 18px; } .cw-error p { margin: 0; max-width: 420px; color: #cbd5e1; line-height: 1.5; }
+      .cw-error button, .cw-shotbar a, .cw-shotbar button, .cw-consent button { min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(15, 23, 42, .85); color: #fff; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+      .cw-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+      .cw-shot[hidden], .cw-shotbar[hidden], .cw-consent[hidden], .cw-caption[hidden] { display: none; }
+      .cw-shotbar { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 0 12px; }
+      .cw-consent { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 14px; border-radius: 16px; background: rgba(15, 23, 42, .95); border: 1px solid rgba(167, 139, 250, .6); color: #f1f5f9; }
+      .cw-consent p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+      .cw-consent div { display: flex; gap: 8px; flex-wrap: wrap; }
+      .cw-consent .cw-yes { background: linear-gradient(135deg, #8b5cf6, #ec4899); border: 0; }
+      .cw-caption { position: absolute; left: 12px; right: 12px; bottom: 14px; max-height: 40%; overflow-y: auto; padding: 12px 14px; border-radius: 14px; background: rgba(15, 23, 42, .88); color: #f8fafc; font-size: 15px; line-height: 1.5; }
+      .cw-controls { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 12px 6px; background: var(--cw-bar); border-top: 1px solid var(--cw-line); }
+      .cw-cbtn { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 56px; min-height: 52px; padding: 4px 6px; border: 0; border-radius: 12px; background: transparent; color: var(--cw-text); font-size: 11.5px; cursor: pointer; }
+      .cw-cbtn svg { width: 24px; height: 24px; }
+      .cw-cbtn[aria-pressed="true"] { color: #22d3ee; }
+      .cw-ai { color: #c4b5fd; }
+      .cw-cbtn:disabled { opacity: .4; cursor: default; }
+      .cw-shutter { width: 66px; height: 66px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 4px; cursor: pointer; flex: 0 0 auto; }
+      :root[data-theme="light"] .cw-shutter { border-color: #0f172a; }
+      .cw-shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; }
+      :root[data-theme="light"] .cw-shutter span { background: #0f172a; }
+      .cw-shutter:disabled { opacity: .4; }
+      .cw-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 0 12px max(8px, env(safe-area-inset-bottom)); background: var(--cw-bar); font-size: 12.5px; }
+      .cw-foot select { min-height: 36px; border-radius: 10px; border: 1px solid var(--cw-line); background: var(--cw-btn); color: var(--cw-text); width: auto; max-width: min(60vw, 320px); }
+      .cw-keep { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: var(--cw-text); opacity: .85; }
+      .cw-keep input { width: 18px !important; height: 18px; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; }
+      .cw-pip { position: fixed; right: 16px; bottom: 16px; z-index: 1085; width: 220px; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #000; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); border: 2px solid #ef4444; }
+      .cw-pip[hidden] { display: none; }
+      .cw-pip video { width: 100%; height: 100%; object-fit: cover; }
+      .cw-pip button { position: absolute; top: 6px; width: 36px; height: 36px; border-radius: 10px; border: 0; background: rgba(15, 23, 42, .8); color: #fff; cursor: pointer; }
+      #cwPipOpen { left: 6px; } #cwPipClose { right: 6px; }
+
+      @media (max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
+        /* Phones: Friend and Camera are full-screen, above the tab bar, safe-area aware. */
+        .tool-win.friend-win {
+          inset: 0 !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important;
+          border-radius: 0 !important; border: 0 !important; transform: none !important; animation: none;
+          padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box;
+        }
+        .friend-win .fr-head { min-height: 56px; padding-top: max(6px, env(safe-area-inset-top)) !important; cursor: default; }
+        .friend-win .fr-back { display: inline-grid; }
+        .friend-win .tw-x { display: none; }
+        .friend-win .fr-ibtn, .friend-win .fr-lang { min-width: 44px; height: 44px; }
+        .friend-win .fr-orb { --s: 64px; }
+        .friend-win .fr-bar textarea { font-size: 16px !important; }
+        .friend-win .fr-quick button, .friend-win .fr-tog { min-height: 44px; }
+        .cam-ws, .cam-ws.max { inset: 0; top: 0; left: 0; transform: none; width: 100vw; height: 100vh; height: var(--m-vvh, 100dvh); border-radius: 0; border: 0; }
+        .cam-ws .cw-head { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+        .cw-pip { right: 12px; bottom: calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px); width: 150px; }
+      }
+      @media (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
+        .cam-ws { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+        .cam-ws[hidden] { display: none; }
+        .cam-ws .cw-head { grid-column: 1 / -1; }
+        .cam-ws .cw-stage { grid-column: 1; grid-row: 2 / 4; }
+        .cam-ws .cw-controls { grid-column: 2; grid-row: 2; flex-direction: column; gap: 6px; padding: 6px max(8px, env(safe-area-inset-right)) 6px 8px; border-top: 0; border-left: 1px solid var(--cw-line); }
+        .cam-ws .cw-foot { grid-column: 2; grid-row: 3; flex-direction: column; padding: 4px 8px; }
+        .friend-win .fr-stage { display: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fr-ring, .fr-core, .fr-wave i, .fr-mic[aria-pressed="true"], .cw-live[data-on="1"] i { animation: none !important; }
+      }
       @media (prefers-reduced-motion: reduce) {
         .m-orb::before, .m-orb-ring, .m-orb-core, .m-orb-core::before, .m-orb-wave i, .m-typing i, .m-mic.on, .m-chat-mic.on, .m-sheet { animation: none !important; }
       }
@@ -5228,6 +5532,7 @@ def create_app() -> FastAPI:
         <section class="m-screen m-apps" id="mScreenApps" aria-label="Apps">
           <div class="m-apps-head"><h2>Apps</h2><p>Every SARA tool in one place</p></div>
           <div class="m-apps-grid">
+            <button type="button" class="m-acard" data-app="friend"><span class="m-ic ic-friend" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span class="m-atxt"><b>SARA Friend</b><small>Chat, stories &amp; voice</small></span></button>
             <button type="button" class="m-acard" data-app="weather"><span class="m-ic ic-weather" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.9 4.9l1.4 1.4M2 12h2M19.1 4.9l-1.4 1.4"/><circle cx="12" cy="10" r="3.5"/><path d="M7 20h10a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg></span><span class="m-atxt"><b>Weather</b><small>Today's forecast</small></span></button>
             <button type="button" class="m-acard" data-app="stocks"><span class="m-ic ic-stocks" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><span class="m-atxt"><b>Stocks</b><small>Nifty &amp; Sensex</small></span></button>
             <button type="button" class="m-acard" data-app="news"><span class="m-ic ic-news" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg></span><span class="m-atxt"><b>News</b><small>Top headlines</small></span></button>
@@ -5247,6 +5552,7 @@ def create_app() -> FastAPI:
       <nav class="m-tabbar" aria-label="Primary">
         <button type="button" class="m-tab" id="mNavHome" data-mgo="home" aria-current="page"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span><span>Home</span></button>
         <button type="button" class="m-tab" id="mNavChat" data-mgo="chat"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span><span>Chat</span></button>
+        <button type="button" class="m-tab" id="mNavFriend" data-mgo="friend"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/></svg></span><span>Friend</span></button>
         <button type="button" class="m-tab" id="mNavMaps" data-mgo="maps"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></span><span>Maps</span></button>
         <button type="button" class="m-tab" id="mNavApps" data-mgo="apps"><span class="m-tab-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span>Apps</span></button>
       </nav>
@@ -5279,6 +5585,122 @@ def create_app() -> FastAPI:
     </section>
     <div class="m-toast" id="mToast" role="alert" hidden></div>
 
+    <!-- SARA Friend: conversational AI companion (Gemini). Phone: full screen;
+         desktop: a window like Maps. The server keeps no conversation. -->
+    <section class="tool-win friend-win" id="friendWin" hidden aria-label="SARA Friend" tabindex="-1">
+      <header class="tw-head fr-head">
+        <button type="button" class="fr-ibtn fr-back" id="frBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <span class="fr-title"><b>SARA Friend</b><small id="frSub">AI companion</small></span>
+        <select id="frLang" class="fr-lang" aria-label="Reply language">
+          <option value="auto">Auto</option><option value="en">English</option><option value="hi">हिंदी</option><option value="ur">اردو</option>
+        </select>
+        <button type="button" class="fr-ibtn" id="frSetBtn" aria-label="Friend settings" aria-expanded="false" aria-controls="frSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+        <button type="button" class="tw-x" data-close title="Close" aria-label="Close SARA Friend">×</button>
+      </header>
+      <div class="fr-body">
+        <div class="fr-stage">
+          <button type="button" class="fr-orb" id="frOrb" data-state="idle" aria-label="Talk to SARA">
+            <span class="fr-ring r1"></span><span class="fr-ring r2"></span><span class="fr-core"></span>
+            <span class="fr-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          </button>
+          <div class="fr-state"><b id="frState" aria-live="polite">Ready to chat</b><small id="frHint">Tap the mic or type a message</small></div>
+        </div>
+        <div class="fr-msgs" id="frMsgs" role="log" aria-live="polite" aria-label="Conversation with SARA Friend">
+          <div class="fr-empty" id="frEmpty">
+            <p><b>Hi! Main SARA hoon, aapki AI friend.</b> Baat karein, kahani sunein, shayari, jokes, games, ya trip plan karein.</p>
+            <p class="fr-small">I'm an AI companion: I can chat and help, but I'm not a person.</p>
+          </div>
+        </div>
+        <div class="fr-quick" id="frQuick" role="group" aria-label="Quick options">
+          <button type="button" data-say="story">📖 Stories</button>
+          <button type="button" data-say="music">🎵 Music</button>
+          <button type="button" data-say="joke">😄 Jokes</button>
+          <button type="button" data-say="shayari">✒️ Shayari</button>
+          <button type="button" data-say="travel">🧭 Travel</button>
+          <button type="button" data-say="game">🎲 Games</button>
+        </div>
+        <div class="fr-ctrls" role="group" aria-label="Voice controls">
+          <button type="button" class="fr-tog" id="frHands" aria-pressed="false" title="Hands-free: keep listening after each reply">Hands-free</button>
+          <button type="button" class="fr-ibtn" id="frMicMute" aria-pressed="false" aria-label="Mute microphone" title="Mute microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/><path class="fr-slash" d="M3 3l18 18"/></svg></button>
+          <button type="button" class="fr-ibtn" id="frSpkMute" aria-pressed="false" aria-label="Mute SARA's voice" title="Mute SARA's voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="fr-slash" d="M3 3l18 18"/></svg></button>
+          <button type="button" class="fr-ibtn" id="frReplay" aria-label="Replay last answer" title="Replay last answer" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
+          <button type="button" class="fr-ibtn" id="frStop" aria-label="Stop conversation" title="Stop" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+        </div>
+        <div class="fr-confirm" id="frConfirm" hidden role="alertdialog" aria-labelledby="frConfirmText">
+          <p id="frConfirmText"></p>
+          <div><button type="button" class="fr-yes" id="frYes">Haan / Yes</button><button type="button" id="frNo">Nahi / No</button></div>
+        </div>
+        <form class="fr-bar" id="frForm" autocomplete="off">
+          <textarea id="frInput" rows="1" maxlength="2000" dir="auto" placeholder="Message SARA…" aria-label="Message SARA Friend" enterkeyhint="send"></textarea>
+          <button type="submit" class="fr-send" id="frSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          <button type="button" class="fr-mic" id="frMic" aria-label="Talk: tap to speak, hold to push-to-talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
+        </form>
+      </div>
+      <div class="fr-settings" id="frSettings" hidden role="dialog" aria-label="SARA Friend settings">
+        <div class="fr-set-head"><b>Friend settings</b><button type="button" class="fr-ibtn" id="frSetClose" aria-label="Close settings">×</button></div>
+        <div class="fr-set-body">
+          <h4>Voice</h4>
+          <label class="fr-row">SARA's voice <select id="frVoice"><option value="">Automatic (by language)</option></select></label>
+          <label class="fr-row">Speed <input type="range" id="frRate" min="0.7" max="1.4" step="0.05" value="1"><output id="frRateOut">1.0×</output></label>
+          <p class="fr-small" id="frVoiceNote"></p>
+          <h4>Memory</h4>
+          <div class="fr-mem-modes" role="radiogroup" aria-label="Memory">
+            <label><input type="radio" name="frMem" value="off"> Off</label>
+            <label><input type="radio" name="frMem" value="session" checked> This session only</label>
+            <label><input type="radio" name="frMem" value="device"> Save on this device</label>
+          </div>
+          <p class="fr-small">Memories stay in this browser and are sent with your messages so SARA can use them. Passwords, PINs, keys and exact locations are never saved. Say "yaad rakhna ki…" / "remember that…" to add one.</p>
+          <form class="fr-mem-add" id="frMemAdd"><input id="frMemNew" maxlength="200" placeholder="Add something to remember" aria-label="New memory"><button type="submit">Add</button></form>
+          <ul class="fr-mem-list" id="frMemList"></ul>
+          <div class="fr-set-actions"><button type="button" id="frMemClear">Clear all memories</button><button type="button" id="frChatClear">Clear conversation</button></div>
+          <p class="fr-small" id="frModelNote"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SARA Smart Camera workspace: the browser's own camera (getUserMedia),
+         opened visibly for every camera command. Nothing is recorded or uploaded
+         unless the user taps "Analyze" and agrees. -->
+    <div class="cam-backdrop" id="camBackdrop" hidden></div>
+    <section class="cam-ws" id="camWs" hidden role="dialog" aria-modal="true" aria-label="Camera">
+      <header class="cw-head">
+        <button type="button" class="cw-btn" id="cwBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <span class="cw-live" id="cwLive" data-on="0"><i aria-hidden="true"></i><b id="cwState">Camera</b></span>
+        <span class="cw-sp"></span>
+        <button type="button" class="cw-btn" id="cwMin" aria-label="Minimize camera" title="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 18h14"/></svg></button>
+        <button type="button" class="cw-btn" id="cwFull" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
+        <button type="button" class="cw-btn cw-close" id="cwClose" aria-label="Close camera" title="Close camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="cw-stage" id="cwStage">
+        <video id="cwVideo" autoplay muted playsinline aria-label="Live camera preview"></video>
+        <div class="cw-loading" id="cwLoading"><span class="cw-spin" aria-hidden="true"></span><span>Starting camera…</span></div>
+        <div class="cw-error" id="cwError" hidden role="alert"><b id="cwErrTitle"></b><p id="cwErrText"></p><button type="button" id="cwRetry">Try again</button></div>
+        <img class="cw-shot" id="cwShot" hidden alt="Captured photo">
+        <div class="cw-shotbar" id="cwShotBar" hidden>
+          <a id="cwSave" download="sara-photo.jpg" href="#">Save photo</a>
+          <button type="button" id="cwShotAsk">Ask SARA</button>
+          <button type="button" id="cwDiscard">Discard</button>
+        </div>
+        <div class="cw-consent" id="cwConsent" hidden role="alertdialog" aria-labelledby="cwConsentText">
+          <p id="cwConsentText">Send <b>one photo</b> from your camera to Google Gemini so SARA can describe it? It isn't saved by SARA.</p>
+          <div><button type="button" class="cw-yes" id="cwConsentYes">Send one photo</button><button type="button" id="cwConsentNo">Cancel</button></div>
+        </div>
+        <div class="cw-caption" id="cwCaption" hidden aria-live="polite"></div>
+      </div>
+      <div class="cw-controls">
+        <button type="button" class="cw-cbtn" id="cwMirror" aria-pressed="true" title="Mirror"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M8 7 3 12l5 5V7zM16 7l5 5-5 5V7z"/></svg><span>Mirror</span></button>
+        <button type="button" class="cw-cbtn" id="cwSwitch" title="Switch camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-3l-2-3H9L7 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M9 13a3 3 0 0 1 5-2.2M15 13a3 3 0 0 1-5 2.2M14 9v2h-2M10 17v-2h2"/></svg><span>Switch</span></button>
+        <button type="button" class="cw-shutter" id="cwShutter" aria-label="Take photo"><span></span></button>
+        <button type="button" class="cw-cbtn cw-ai" id="cwVision" title="Ask SARA what's in front of the camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Analyze</span></button>
+        <button type="button" class="cw-cbtn" id="cwMic" aria-pressed="false" title="Voice command"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg><span>Voice</span></button>
+      </div>
+      <div class="cw-foot">
+        <select id="cwDevice" aria-label="Camera device" hidden></select>
+        <label class="cw-keep"><input type="checkbox" id="cwKeep"> Keep preview when minimized</label>
+      </div>
+    </section>
+    <div class="cw-pip" id="cwPip" hidden><video id="cwPipVideo" autoplay muted playsinline aria-label="Camera preview (minimized)"></video><button type="button" id="cwPipOpen" aria-label="Open camera">⤢</button><button type="button" id="cwPipClose" aria-label="Close camera">✕</button></div>
+
     <div class="dashboard">
       <!-- Header -->
       <div class="glass-panel header" id="headerPanel">
@@ -5304,6 +5726,7 @@ def create_app() -> FastAPI:
           <button id="phoneBtn" class="btn" type="button" style="padding: 6px 10px; background: transparent; border: none; cursor: pointer; color: #34d399;" title="Phone se input do" aria-label="Phone input"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></button>
           <button id="noteBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Notebook" aria-label="Notebook">📒</button>
           <button id="calcBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Calculator" aria-label="Calculator">🧮</button>
+          <button id="friendBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="SARA Friend · AI companion" aria-label="SARA Friend">💖</button>
           <button id="mapsBtn" class="btn" type="button" style="padding: 6px 10px; font-size: 15px; background: transparent; border: none; cursor: pointer;" title="Maps · Navigation" aria-label="Maps and navigation">🗺️</button>
           <button id="themeToggle" class="btn" style="padding: 6px 12px; font-size: 16px; background: transparent; border: none; cursor: pointer;" title="Toggle Theme">
             🌓
@@ -8200,13 +8623,18 @@ def create_app() -> FastAPI:
 
       // Resolves true once the camera is live, false if permission was denied
       // or no camera is available.
-      async function startWebcamInPage() {
+      async function startWebcamInPage(opts) {
+        opts = opts || {};
         clearTimeout(camRetry);
+        window.saraCamError = "";
         try {
-          if (stream) stream.getTracks().forEach(track => track.stop());
+          if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }   // release the old camera first
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("unsupported"), { name: "unsupported" });
 
           const constraints = { video: true, audio: false };
-          if (cameraSelect.value) {
+          if (opts.deviceId) constraints.video = { deviceId: { exact: opts.deviceId } };
+          else if (opts.facingMode) constraints.video = { facingMode: { ideal: opts.facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } };
+          else if (cameraSelect.value) {
             constraints.video = { deviceId: { exact: cameraSelect.value } };
           }
 
@@ -8229,8 +8657,11 @@ def create_app() -> FastAPI:
           });
 
           loadCameras(); // Get actual labels once permission is granted
+          window.dispatchEvent(new CustomEvent("sara:camera", { detail: { on: true } }));
           return true;
         } catch (e) {
+          window.saraCamError = (e && e.name) || "unknown";
+          window.dispatchEvent(new CustomEvent("sara:camera", { detail: { on: false, error: window.saraCamError } }));
           const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
           statusEl.textContent = denied
             ? "ERROR: Camera permission denied. Allow it from the address bar."
@@ -8257,7 +8688,9 @@ def create_app() -> FastAPI:
           feedHud.standby();
           statusEl.textContent = "SIGNAL_LOST: Camera offline.";
         }
+        window.dispatchEvent(new CustomEvent("sara:camera", { detail: { on: false } }));
       }
+      window.saraCamStream = () => (stream && stream.active ? stream : null);
 
       camToggle.addEventListener("change", (e) => {
         if (e.target.checked) {
@@ -8284,8 +8717,9 @@ def create_app() -> FastAPI:
       });
       loadCameras();
 
-      // Re-open the camera after a reload if it was left on.
-      if (cameraWanted()) startWebcamInPage();
+      // Re-open the camera after a reload if it was left on: desktop only, where the
+      // feed is on screen. On phones the camera starts only from a visible camera screen.
+      if (cameraWanted() && !window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)").matches) startWebcamInPage();
 
       // --- Voice output (browser text-to-speech) ---
       const voiceToggle = document.getElementById("voiceToggle");
@@ -8609,6 +9043,16 @@ def create_app() -> FastAPI:
         logsEl.scrollTop = logsEl.scrollHeight;
         cmdInput.value = "";
         window.saraChatHook && window.saraChatHook("user", text);
+
+        // Camera commands run in the browser's camera workspace (always visible).
+        const camOp = window.saraCam && window.saraCam.intent(text);
+        if (camOp) {
+          statusEl.innerHTML = thinkingHTML("Camera");
+          const said = await window.saraCam.command(camOp, text, { lang: hindiCmd ? "hi" : "auto" });
+          statusEl.textContent = "RESULT: " + (said || "");
+          if (said) { setAiResponse(said); speakOut(said).then(resumeAutoMic); } else resumeAutoMic();
+          return;
+        }
 
         // Picking from the open playlist menu ("2", "teesra") is handled here.
         if (await mediaPlayer.chooseFromText(text)) { resumeAutoMic(); return; }
@@ -10805,12 +11249,13 @@ def create_app() -> FastAPI:
         });
 
         // ---- Screens & sheets
-        const tabs = { home: $("mNavHome"), chat: $("mNavChat"), maps: $("mNavMaps"), apps: $("mNavApps") };
+        const tabs = { home: $("mNavHome"), chat: $("mNavChat"), friend: $("mNavFriend"), maps: $("mNavMaps"), apps: $("mNavApps") };
         function markTab(name) {
           Object.entries(tabs).forEach(([k, b]) => { if (b) { if (k === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); } });
         }
         function show(name) {
           if (name === "maps") { openMaps(); return; }
+          if (name === "friend") { if (window.friendBox) { window.friendBox.open(); markTab("friend"); } return; }
           screen = name; lastTab = name;
           root.dataset.mscreen = name;
           markTab(name);
@@ -10825,6 +11270,9 @@ def create_app() -> FastAPI:
         const mapsWin = $("mapsWin");
         if (mapsWin) new MutationObserver(() => { if (mapsWin.hidden) markTab(lastTab); else if (active) markTab("maps"); })
           .observe(mapsWin, { attributes: true, attributeFilter: ["hidden"] });
+        const friendWinEl = $("friendWin");
+        if (friendWinEl) new MutationObserver(() => { if (friendWinEl.hidden) markTab(lastTab); else if (active) markTab("friend"); })
+          .observe(friendWinEl, { attributes: true, attributeFilter: ["hidden"] });
 
         let sheetReturn = null;
         function openSheet(id) {
@@ -10864,7 +11312,8 @@ def create_app() -> FastAPI:
             news: () => openSheet("mSheetNews"),
             skills: () => tap("skillsBtn"), quran: () => tap("quranBtn"), radio: () => tap("radioBtn"),
             notes: () => tap("noteBtn"), calc: () => tap("calcBtn"),
-            maps: () => openMaps(), camera: () => openSheet("mSheetCamera"),
+            maps: () => openMaps(), camera: () => (window.saraCam ? window.saraCam.open() : openSheet("mSheetCamera")),
+            friend: () => window.friendBox && window.friendBox.open(),
             logs: () => openSheet("mSheetLogs"), settings: () => openSheet("mSheetSettings"),
           };
           if (acts[name]) acts[name]();
@@ -10978,6 +11427,7 @@ def create_app() -> FastAPI:
           log.forEach(m => msgsEl.append(bubble(m)));
         }
         renderAll();
+        window.saraMd = md;
         $("mChatClear").addEventListener("click", () => { log = []; save(); renderAll(); chatIn.focus({ preventScroll: true }); });
 
         window.saraChatHook = (kind, text) => {
@@ -11111,6 +11561,688 @@ def create_app() -> FastAPI:
         }
         window.saraApp = { show, openSheet, closeSheets, send, useExample, get active() { return active; }, get screen() { return screen; } };
       })();
+
+      // --- SARA Smart Camera ----------------------------------------------------
+      // Every camera command opens a VISIBLE workspace (phones: full screen;
+      // desktop: a focused panel over the dashboard). The stream is the
+      // dashboard's own (startWebcamInPage), so the feed panel keeps working.
+      // Closing or minimizing stops every track unless the user chose
+      // "Keep preview when minimized". Nothing is recorded or uploaded unless
+      // the user agrees to send ONE photo for analysis.
+      const saraCam = (() => {
+        const ws = document.getElementById("camWs");
+        if (!ws) return null;
+        const $ = (id) => document.getElementById(id);
+        const video = $("cwVideo"), loading = $("cwLoading"), errBox = $("cwError"), live = $("cwLive"), stateEl = $("cwState");
+        const shot = $("cwShot"), shotBar = $("cwShotBar"), consent = $("cwConsent"), caption = $("cwCaption");
+        const backdrop = $("camBackdrop"), pip = $("cwPip"), pipVideo = $("cwPipVideo"), devSel = $("cwDevice");
+        const PHONE = window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)");
+        let facing = "user", mirror = true, opening = null, returnFocus = null, lastShot = "", visionBusy = false;
+        const hiText = (t) => DEVANAGARI.test(t || "") || (!t && typeof isHindiUI === "function" && isHindiUI());
+        const say = (hi, h, e) => (hi ? h : e);
+
+        function setLive(on, text) {
+          live.dataset.on = on ? "1" : "0";
+          stateEl.textContent = text || (on ? "LIVE · Camera on" : "Camera off");
+          ["cwShutter", "cwVision", "cwSwitch", "cwMirror"].forEach(id => { const b = $(id); if (b) b.disabled = !on; });
+        }
+        function attach() {
+          const s = window.saraCamStream ? window.saraCamStream() : null;
+          video.srcObject = s || null; pipVideo.srcObject = s || null;
+          if (s) { video.play().catch(() => {}); if (!pip.hidden) pipVideo.play().catch(() => {}); }
+          video.classList.toggle("mirror", mirror);
+          $("cwMirror").setAttribute("aria-pressed", String(mirror));
+        }
+        const ERR = {
+          NotAllowedError: ["Camera permission denied", "Allow camera access for this site (address-bar camera icon / browser settings), then try again."],
+          SecurityError: ["Camera blocked", "The camera needs a secure (HTTPS) page and permission for this site."],
+          NotFoundError: ["No camera found", "This device has no camera available, or it's disabled."],
+          OverconstrainedError: ["That camera isn't available", "Try switching to another camera."],
+          NotReadableError: ["Camera is busy", "Another app or tab is using the camera. Close it and try again."],
+          AbortError: ["Camera stopped", "The camera couldn't start. Please try again."],
+          unsupported: ["Camera not supported", "This browser can't open the camera here. Try Chrome, Safari or Edge over HTTPS."],
+        };
+        function showError(name) {
+          const e = ERR[name] || ["Camera unavailable", "The camera couldn't start (" + (name || "unknown") + ")."];
+          $("cwErrTitle").textContent = e[0]; $("cwErrText").textContent = e[1];
+          errBox.hidden = false; loading.hidden = true;
+          setLive(false, e[0]);
+        }
+        async function start(opts) {
+          opts = opts || {};
+          errBox.hidden = true; loading.hidden = false; shot.hidden = true; shotBar.hidden = true;
+          setLive(false, "Starting camera…");
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showError("unsupported"); return false; }
+          if (opts.facing) facing = opts.facing;
+          const ok = await startWebcamInPage(opts.deviceId ? { deviceId: opts.deviceId } : { facingMode: facing });
+          if (!ok) { showError(window.saraCamError || ""); return false; }
+          loading.hidden = true;
+          mirror = facing === "user";
+          attach();
+          setLive(true);
+          listDevices();
+          return true;
+        }
+        async function listDevices() {
+          try {
+            const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+            devSel.hidden = cams.length < 2;
+            devSel.replaceChildren(...cams.map((d, i) => { const o = document.createElement("option"); o.value = d.deviceId; o.textContent = d.label || ("Camera " + (i + 1)); return o; }));
+            const s = window.saraCamStream && window.saraCamStream();
+            const cur = s && s.getVideoTracks()[0] && s.getVideoTracks()[0].getSettings().deviceId;
+            if (cur && cams.some(d => d.deviceId === cur)) devSel.value = cur;  // unknown id: keep a visible choice
+          } catch (e) {}
+        }
+        // Open the workspace (visible first, then the camera), closing menus/sheets on top.
+        async function open(opts) {
+          if (opening) return opening;
+          opening = (async () => {
+            if (ws.hidden) {
+              returnFocus = document.activeElement;
+              if (window.saraMenu && window.saraMenu.isOpen) window.saraMenu.close();
+              ws.hidden = false; backdrop.hidden = PHONE.matches; pip.hidden = true;
+              ws.classList.toggle("max", PHONE.matches || !!(opts && opts.max));
+              document.documentElement.classList.add("cam-open");
+              $("cwClose").focus({ preventScroll: true });
+            }
+            const s = window.saraCamStream && window.saraCamStream();
+            const ok = (s && s.active && !(opts && (opts.facing || opts.deviceId))) ? (attach(), loading.hidden = true, errBox.hidden = true, setLive(true), true) : await start(opts);
+            return ok;
+          })();
+          try { return await opening; } finally { opening = null; }
+        }
+        // Close: stop every track and put the UI back exactly as it was.
+        function close() {
+          stopWebcamInPage();
+          video.srcObject = null; pipVideo.srcObject = null;
+          ws.hidden = true; backdrop.hidden = true; pip.hidden = true; consent.hidden = true; caption.hidden = true;
+          shot.hidden = true; shotBar.hidden = true; lastShot = "";
+          document.documentElement.classList.remove("cam-open");
+          exitFull();
+          setLive(false);
+          if (returnFocus && returnFocus.focus && document.contains(returnFocus)) { try { returnFocus.focus({ preventScroll: true }); } catch (e) {} }
+          returnFocus = null;
+        }
+        function minimize() {
+          if ($("cwKeep").checked && window.saraCamStream && window.saraCamStream()) {
+            ws.hidden = true; backdrop.hidden = true; pip.hidden = false; attach();
+            document.documentElement.classList.remove("cam-open");
+          } else close();                        // default: minimizing stops the camera
+        }
+        function maximize() {
+          ws.classList.add("max");
+          if (!PHONE.matches && ws.requestFullscreen) ws.requestFullscreen().catch(() => {});
+        }
+        function exitFull() {
+          if (document.fullscreenElement === ws && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+          if (!PHONE.matches) ws.classList.remove("max");
+        }
+        async function switchCam() {
+          const cams = devSel.options.length > 1 ? [...devSel.options].map(o => o.value) : [];
+          if (cams.length > 1) {
+            const i = Math.max(0, cams.indexOf(devSel.value));
+            return start({ deviceId: cams[(i + 1) % cams.length] });
+          }
+          return start({ facing: facing === "user" ? "environment" : "user" });
+        }
+        function frame(maxSide, quality) {
+          const s = window.saraCamStream && window.saraCamStream();
+          if (!s || !video.videoWidth) return "";
+          const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+          const c = document.createElement("canvas");
+          c.width = Math.round(video.videoWidth * scale); c.height = Math.round(video.videoHeight * scale);
+          const g = c.getContext("2d");
+          if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
+          g.drawImage(video, 0, 0, c.width, c.height);
+          return c.toDataURL("image/jpeg", quality);
+        }
+        function photo() {
+          const url = frame(1920, 0.92);
+          if (!url) return false;
+          lastShot = url;
+          shot.src = url; shot.hidden = false; shotBar.hidden = false;
+          $("cwSave").href = url;                  // saved only if the user taps "Save photo"
+          return true;
+        }
+        function discard() { shot.hidden = true; shotBar.hidden = true; shot.removeAttribute("src"); lastShot = ""; }
+        function showCaption(text) { caption.textContent = text; caption.hidden = !text; }
+        // AI Vision: ask first, then send ONE resized frame (or the photo just taken).
+        function askConsent() {
+          caption.hidden = true;                 // the caption sits where the consent buttons are
+          consent.hidden = false;
+          $("cwConsentYes").focus({ preventScroll: true });
+          return new Promise((resolve) => {
+            const done = (v) => { consent.hidden = true; $("cwConsentYes").onclick = $("cwConsentNo").onclick = null; resolve(v); };
+            $("cwConsentYes").onclick = () => done(true);
+            $("cwConsentNo").onclick = () => done(false);
+          });
+        }
+        async function analyze(question, opts) {
+          opts = opts || {};
+          const hi = hiText(question);
+          if (visionBusy) return "";
+          if (ws.hidden || !(window.saraCamStream && window.saraCamStream())) {
+            const ok = await open();
+            if (!ok) return say(hi, "Camera nahi khul paaya, isliye dekh nahi sakti.", "The camera didn't open, so I can't look.");
+          }
+          if (!video.videoWidth) await new Promise(r => setTimeout(r, 400));
+          if (!(await askConsent())) return say(hi, "Theek hai, photo nahi bheji.", "Okay, no photo was sent.");
+          const url = (!shot.hidden && lastShot) ? frameFromShot() : frame(768, 0.7);
+          if (!url) return say(hi, "Camera ki tasveer nahi mil payi.", "I couldn't get a picture from the camera.");
+          visionBusy = true;
+          showCaption(say(hi, "Dekh rahi hoon…", "Looking…"));
+          try {
+            const res = await fetch("/friend/vision", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ image: url.split(",")[1], mime: "image/jpeg", question: question || "", consent: true,
+                                     lang: opts.lang || "auto" }),
+            });
+            const j = await res.json().catch(() => ({}));
+            const text = j.text || say(hi, "Abhi jawab nahi mil paya.", "I couldn't get an answer right now.");
+            showCaption(text);
+            return text;
+          } catch (e) {
+            const t = say(hi, "Network ki dikkat hai, phir try karein.", "Network problem, please try again.");
+            showCaption(t); return t;
+          } finally { visionBusy = false; }
+        }
+        function frameFromShot() {
+          // Re-encode the captured photo smaller for analysis.
+          const img = shot, c = document.createElement("canvas");
+          const w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+          if (!w) return frame(768, 0.7);
+          const scale = Math.min(1, 768 / Math.max(w, h));
+          c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          return c.toDataURL("image/jpeg", 0.7);
+        }
+
+        // Spoken / typed camera commands (Hindi, English, Urdu, Hinglish).
+        const W = (t, ...ws) => ws.some(w => new RegExp("(^|[^\\\\p{L}])" + w.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&") + "($|[^\\\\p{L}])", "u").test(t));
+        const CAM = ["camera", "cam", "camra", "कैमरा", "کیمرہ", "کیمرا"];
+        function intent(text) {
+          const t = String(text || "").toLowerCase().replace(/[?!.,।؟]+/g, " ").replace(/\\s+/g, " ").trim();
+          if (!t) return null;
+          if (W(t, "mere samne kya hai", "mere saamne kya hai", "main tumhe kya dikha raha hoon", "main tumhe kya dikha rahi hoon",
+                "what can you see", "what do you see", "explain this image", "is photo mein kya hai", "ye kaunsi cheez hai",
+                "yeh kaunsi cheez hai", "is text ko padh kar batao", "मेरे सामने क्या है", "میرے سامنے کیا ہے") || t.includes("kya dikh raha")) return "vision";
+          if (W(t, "home screen kholo", "home screen", "होम स्क्रीन")) return "home";
+          if (W(t, "photo khicho", "photo kheecho", "photo lo", "take a picture", "take a photo", "take photo", "selfie lo", "फोटो खींचो", "تصویر کھینچو")) return "photo";
+          const cam = W(t, ...CAM);
+          if (!cam && !W(t, "mirror mode")) return null;
+          if (W(t, "mirror")) return "mirror";
+          if (W(t, "front", "selfie", "सामने वाला", "फ्रंट")) return "front";
+          if (W(t, "back", "rear", "peeche", "पीछे", "बैक")) return "back";
+          if (W(t, "switch", "badlo", "change", "बदलो")) return "switch";
+          if (W(t, "fullscreen", "full screen", "bada karo", "फुल स्क्रीन")) return "fullscreen";
+          if (W(t, "minimize", "minimise", "chhota karo", "छोटा करो")) return "minimize";
+          if (W(t, "band", "close", "off", "stop", "बंद", "بند", "क्लोज")) return "close";
+          if (W(t, "open", "kholo", "khol", "chalu", "on", "start", "dikhao", "खोलो", "चालू", "दिखाओ", "کھولو", "چالو")) return "open";
+          return null;
+        }
+        // Run a camera command; resolves to the sentence SARA should say (only after
+        // the browser confirms, e.g. "camera is on" only once the stream is live).
+        async function command(op, text, opts) {
+          const hi = hiText(text);
+          switch (op) {
+            case "open": case "fullscreen": {
+              const ok = await open({ max: op === "fullscreen" });
+              if (op === "fullscreen" && ok) maximize();
+              return ok ? say(hi, "Camera khul gaya hai.", "The camera is open.")
+                        : say(hi, "Camera nahi khul paaya: " + stateEl.textContent, "The camera didn't open: " + stateEl.textContent);
+            }
+            case "front": case "back": {
+              const ok = await open({ facing: op === "front" ? "user" : "environment" });
+              return ok ? say(hi, op === "front" ? "Front camera chalu hai." : "Back camera chalu hai.", op === "front" ? "Front camera is on." : "Back camera is on.")
+                        : say(hi, "Yeh camera nahi khul paaya.", "That camera didn't open.");
+            }
+            case "switch": {
+              if (!(window.saraCamStream && window.saraCamStream())) await open();
+              const ok = await switchCam();
+              return ok ? say(hi, "Camera badal diya.", "Switched the camera.") : say(hi, "Doosra camera nahi mila.", "I couldn't switch cameras.");
+            }
+            case "photo": {
+              if (!(window.saraCamStream && window.saraCamStream())) { const ok = await open(); if (!ok) return say(hi, "Camera nahi khul paaya.", "The camera didn't open."); await new Promise(r => setTimeout(r, 500)); }
+              return photo() ? say(hi, "Photo le li. Save karne ke liye 'Save photo' dabaiye.", "Photo taken. Tap 'Save photo' to keep it.")
+                             : say(hi, "Photo nahi le payi.", "I couldn't take the photo.");
+            }
+            case "mirror":
+              mirror = !mirror; attach();
+              return say(hi, mirror ? "Mirror mode on." : "Mirror mode off.", mirror ? "Mirror mode is on." : "Mirror mode is off.");
+            case "minimize":
+              minimize();
+              return say(hi, $("cwKeep").checked ? "Camera chhota kar diya." : "Camera band karke chhota kar diya.", $("cwKeep").checked ? "Camera minimized." : "Camera minimized and turned off.");
+            case "close":
+              close();
+              return say(hi, "Camera band kar diya.", "The camera is off.");
+            case "home":
+              close();
+              if (window.saraApp && window.saraApp.active) window.saraApp.show("home");
+              return say(hi, "Home screen khol di.", "Back to the home screen.");
+            case "vision":
+              return analyze(text, opts);
+          }
+          return "";
+        }
+
+        $("cwBack").addEventListener("click", close);
+        $("cwClose").addEventListener("click", close);
+        $("cwMin").addEventListener("click", minimize);
+        $("cwFull").addEventListener("click", () => (ws.classList.contains("max") && !PHONE.matches ? exitFull() : maximize()));
+        $("cwRetry").addEventListener("click", () => start());
+        $("cwSwitch").addEventListener("click", switchCam);
+        $("cwMirror").addEventListener("click", () => { mirror = !mirror; attach(); });
+        $("cwShutter").addEventListener("click", photo);
+        $("cwDiscard").addEventListener("click", discard);
+        $("cwShotAsk").addEventListener("click", () => analyze("Is photo mein kya hai?"));
+        $("cwVision").addEventListener("click", () => analyze(""));
+        $("cwPipOpen").addEventListener("click", () => { pip.hidden = true; open(); });
+        $("cwPipClose").addEventListener("click", close);
+        devSel.addEventListener("change", () => start({ deviceId: devSel.value }));
+        $("cwMic").addEventListener("click", () => {
+          // A voice command for the camera, through the Friend voice engine when open, else SARA's mic.
+          if (window.friendBox && window.friendBox.isOpen) window.friendBox.listenOnce();
+          else { const vb = document.getElementById("voiceBtn"); if (vb) vb.click(); }
+        });
+        ws.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+        // Leaving the page or logging out always releases the camera.
+        window.addEventListener("pagehide", () => stopWebcamInPage());
+        document.addEventListener("click", (e) => { if (e.target.closest('a[href="/logout"]')) close(); }, true);
+        window.addEventListener("sara:camera", (e) => {
+          if (e.detail && !e.detail.on && !ws.hidden && !opening) { setLive(false); video.srcObject = null; }
+          if (e.detail && e.detail.on && !ws.hidden) attach();
+        });
+        return { open, close, minimize, maximize, command, intent, analyze, photo,
+                 get isOpen() { return !ws.hidden; }, get isLive() { return !!(window.saraCamStream && window.saraCamStream()); },
+                 get facing() { return facing; }, get mirror() { return mirror; } };
+      })();
+      window.saraCam = saraCam;
+
+      // --- SARA Friend: conversational companion (Gemini) ------------------------
+      // Text and voice chat. Voice uses the browser's own speech engines (no paid
+      // speech APIs): listen -> Gemini -> show -> speak -> (hands-free) listen
+      // again. SARA never listens while she speaks, so she can't hear herself.
+      const friendBox = (() => {
+        const win = document.getElementById("friendWin");
+        if (!win) return null;
+        const $ = (id) => document.getElementById(id);
+        const msgs = $("frMsgs"), empty = $("frEmpty"), input = $("frInput"), orb = $("frOrb"), stateEl = $("frState"), hintEl = $("frHint");
+        const micBtn = $("frMic"), handsBtn = $("frHands"), micMute = $("frMicMute"), spkMute = $("frSpkMute"), replayBtn = $("frReplay"), stopBtn = $("frStop");
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const synth = window.speechSynthesis;
+        const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+        const sget = (s, k, d) => { try { return JSON.parse(s.getItem(k) || "null") || d; } catch (e) { return d; } };
+        const sset = (s, k, v) => { try { s.setItem(k, JSON.stringify(v)); } catch (e) {} };
+        let cfg = { max_history_turns: 12, idle_seconds: 60, max_memories: 12, enabled: true };
+        let log = sget(sessionStorage, "saraFriendChat", []).slice(-60);       // per tab = per session
+        let lang = store("saraFriendLang") || "auto";
+        let memMode = store("saraFriendMemMode") || "session";
+        let handsFree = false, rec = null, recBusy = false, state = "idle", lastReply = null, idleTimer = null, silent = 0;
+        let pendingTool = null, confirmFn = null, speakToken = 0, wasPausedMain = false;
+        const tw = toolWin("friendWin", "friendBtn", () => onOpen());
+        const origClose = tw.close;
+        tw.close = () => { stopConversation(); origClose(); };
+        win.querySelector("[data-close]").addEventListener("click", () => stopConversation());
+        $("frBack").addEventListener("click", () => tw.close());
+
+        // ---- memory: off / this session / this device (with consent)
+        const SENSITIVE = /(password|passcode|\\bpin\\b|otp|cvv|api[\\s_-]?key|secret|token|पासवर्ड|پاس ورڈ|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|-?\\d{1,2}\\.\\d{3,}\\s*,\\s*-?\\d{1,3}\\.\\d{3,})/i;
+        const memStore = () => (memMode === "device" ? localStorage : sessionStorage);
+        const loadMem = () => (memMode === "off" ? [] : sget(memStore(), "saraFriendMem", []));
+        function saveMem(list) {
+          if (memMode === "off") return;
+          sset(memStore(), "saraFriendMem", list.slice(0, cfg.max_memories || 12));
+          renderMem();
+        }
+        function addMemory(text) {
+          const t = String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+          if (!t) return "empty";
+          if (SENSITIVE.test(t)) return "sensitive";
+          if (memMode === "off") return "off";
+          const list = loadMem();
+          if (!list.includes(t)) list.unshift(t);
+          saveMem(list);
+          return "ok";
+        }
+        function renderMem() {
+          const ul = $("frMemList"); ul.textContent = "";
+          loadMem().forEach((m, i) => {
+            const li = document.createElement("li");
+            const inp = document.createElement("input"); inp.value = m; inp.maxLength = 200; inp.setAttribute("aria-label", "Memory " + (i + 1));
+            inp.addEventListener("change", () => { const l = loadMem(); const v = inp.value.trim(); if (!v) l.splice(i, 1); else if (!SENSITIVE.test(v)) l[i] = v; saveMem(l); });
+            const del = document.createElement("button"); del.type = "button"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete memory " + (i + 1));
+            del.addEventListener("click", () => { const l = loadMem(); l.splice(i, 1); saveMem(l); });
+            li.append(inp, del); ul.append(li);
+          });
+          document.querySelectorAll('input[name="frMem"]').forEach(r => { r.checked = r.value === memMode; });
+        }
+        function setMemMode(m) {
+          if (m === "device" && memMode !== "device" &&
+              !confirmSync("Save memories on this device? They stay in this browser until you delete them.")) { renderMem(); return; }
+          const carry = memMode === "off" ? [] : loadMem();
+          if (m === "off") { try { localStorage.removeItem("saraFriendMem"); sessionStorage.removeItem("saraFriendMem"); } catch (e) {} }
+          if (memMode === "device" && m !== "device") { try { localStorage.removeItem("saraFriendMem"); } catch (e) {} }
+          memMode = m; store("saraFriendMemMode", m);
+          if (m !== "off") saveMem(carry); else renderMem();
+        }
+        // In-page consent (no blocking browser dialog).
+        function confirmSync(text) { return window.__saraConfirm ? window.__saraConfirm(text) : true; }
+
+        // ---- conversation log
+        const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        const scriptLang = (t) => (/[؀-ۿ]/.test(t) ? "ur" : /[ऀ-ॿ]/.test(t) ? "hi" : "en");
+        function bubble(m) {
+          const wrap = document.createElement("div");
+          wrap.className = "fr-msg " + (m.role === "user" ? "user" : "sara") + (m.err ? " err" : "");
+          const b = document.createElement("div");
+          b.className = "fr-bubble";
+          const sl = scriptLang(m.text);
+          b.lang = sl === "ur" ? "ur" : sl === "hi" ? "hi" : "en";
+          b.dir = sl === "ur" ? "rtl" : "auto";
+          if (sl === "ur") b.classList.add("rtl");
+          if (m.role === "user" || !window.saraMd) b.textContent = m.text; else b.innerHTML = window.saraMd(m.text);
+          wrap.append(b);
+          if (m.actions && m.actions.length) {
+            const row = document.createElement("div"); row.className = "fr-actions";
+            m.actions.forEach(a => {
+              const el = a.url ? document.createElement("a") : document.createElement("button");
+              el.textContent = a.label;
+              if (a.url) { el.href = a.url; el.target = "_blank"; el.rel = "noopener noreferrer"; }
+              else { el.type = "button"; el.addEventListener("click", () => runAction(a.action, a.label)); }
+              row.append(el);
+            });
+            wrap.append(row);
+          }
+          const meta = document.createElement("div"); meta.className = "fr-meta";
+          meta.textContent = (m.role === "user" ? "You" : "SARA") + " · " + new Date(m.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+          wrap.append(meta);
+          return wrap;
+        }
+        function renderAll() { msgs.querySelectorAll(".fr-msg").forEach(n => n.remove()); empty.hidden = log.length > 0; log.forEach(m => msgs.append(bubble(m))); msgs.scrollTop = msgs.scrollHeight; }
+        function push(role, text, extra) {
+          const m = Object.assign({ role, text: String(text || "").slice(0, 6000), t: Date.now() }, extra || {});
+          log.push(m); if (log.length > 60) log.shift();
+          sset(sessionStorage, "saraFriendChat", log.map(x => ({ role: x.role, text: x.text, t: x.t, err: x.err })));
+          empty.hidden = true; typing(false);
+          msgs.append(bubble(m)); msgs.scrollTop = msgs.scrollHeight;
+          if (role === "sara" && !extra?.err) { lastReply = m.text; replayBtn.disabled = false; }
+          return m;
+        }
+        let typingEl = null;
+        function typing(on) {
+          if (on && !typingEl) { typingEl = document.createElement("div"); typingEl.className = "fr-msg sara typing"; typingEl.innerHTML = '<div class="fr-bubble"><span class="fr-typing"><i></i><i></i><i></i></span></div>'; msgs.append(typingEl); msgs.scrollTop = msgs.scrollHeight; }
+          else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
+        }
+        const STATES = { idle: ["Ready to chat", "Tap the mic or type a message"], listening: ["Listening…", "Speak now · tap to stop"],
+                         thinking: ["Thinking…", "SARA is writing a reply"], speaking: ["Speaking…", "Tap the orb or mic to interrupt"] };
+        function setState(s) {
+          state = s; orb.dataset.state = s;
+          stateEl.textContent = STATES[s][0]; hintEl.textContent = STATES[s][1];
+          micBtn.setAttribute("aria-pressed", String(s === "listening"));
+          stopBtn.hidden = !(s !== "idle" || handsFree);
+        }
+
+        // ---- speech output (browser TTS; Hinglish/Roman Urdu use a Hindi voice, Urdu script an Urdu voice)
+        const voices = () => (synth ? synth.getVoices() : []);
+        function voiceFor(text) {
+          const sl = scriptLang(text);
+          // Hinglish / Roman Urdu (Latin letters) is read best by a Hindi voice: 2+ common Hindi words.
+          const latinDesi = sl === "en" && (String(text).match(/\\b(hai|hain|kya|nahi|nahin|aap|mujhe|mera|meri|tum|karo|sunao|acha|accha|theek|yaar|shukriya|janab|bohat|bahut|kahani|ek|ke|ki|ka|ko|se|mein|aur|tha|thi|gaya|gayi|paas|hoon|hun|raha|rahi|kuch|koi|bhi|wala|wali|kaise|kyun|jab|tab|phir|abhi|dil|zindagi)\\b/gi) || []).length >= 2;
+          const want = sl === "ur" ? ["ur"] : (sl === "hi" || latinDesi) ? ["hi"] : ["en-in", "en"];
+          const chosen = voices().find(v => v.voiceURI === store("saraFriendVoice"));
+          if (chosen && want.some(w => chosen.lang.toLowerCase().startsWith(w))) return chosen;
+          for (const w of want) { const v = voices().find(v => v.lang.toLowerCase().replace("_", "-").startsWith(w)); if (v) return v; }
+          return sl === "ur" ? null : (voices().find(v => /^en/i.test(v.lang)) || null);
+        }
+        const plain = (t) => String(t).replace(/```[\\s\\S]*?```/g, " ").replace(/[*_`#>~]+/g, "").replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, "$1").replace(/https?:\\/\\/\\S+/g, "").replace(/\\s+/g, " ").trim();
+        function speak(text) {
+          return new Promise((resolve) => {
+            const token = ++speakToken;
+            if (spkMute.getAttribute("aria-pressed") === "true" || !synth || !text) return resolve(false);
+            const v = voiceFor(text);
+            if (!v && scriptLang(text) === "ur") { $("frVoiceNote").textContent = "No Urdu voice on this device: Urdu replies are shown as text."; return resolve(false); }
+            stopListening(true);                 // never listen while speaking
+            synth.cancel();
+            const u = new SpeechSynthesisUtterance(plain(text).slice(0, 3000));
+            if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
+            u.rate = parseFloat(store("saraFriendRate") || "1") || 1;
+            u.onend = u.onerror = () => { if (token === speakToken) { setState("idle"); resolve(true); } };
+            setState("speaking");
+            synth.speak(u);
+          });
+        }
+        function stopSpeaking() { speakToken++; if (synth) synth.cancel(); if (state === "speaking") setState("idle"); }
+
+        // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
+        const recLang = () => (lang === "hi" ? "hi-IN" : lang === "ur" ? "ur-PK" : lang === "en" ? "en-IN"
+          : ((document.getElementById("langSelect") || {}).value || "en-IN"));
+        function pauseMainMic() {
+          if (window.saraVoice && !wasPausedMain) { window.saraVoice.pause(); wasPausedMain = true; }
+          window.noteDictating = true;           // SARA's own Auto Mic stays off while Friend talks
+        }
+        function releaseMainMic() {
+          window.noteDictating = false;
+          if (wasPausedMain && window.saraVoice) { wasPausedMain = false; window.saraVoice.resume(); }
+        }
+        function armIdle() {
+          clearTimeout(idleTimer);
+          if (handsFree) idleTimer = setTimeout(() => { setHands(false); push("sara", lang === "en" ? "I stopped listening because it was quiet. Tap the mic when you want to talk." : "Kaafi der se awaaz nahi aayi, isliye sunna band kar diya. Baat karni ho to mic dabaiye."); }, (cfg.idle_seconds || 60) * 1000);
+        }
+        function listen() {
+          if (micMute.getAttribute("aria-pressed") === "true") { hintEl.textContent = "Microphone is muted"; return false; }
+          if (!SR) { push("sara", "Voice input isn't supported in this browser. You can type instead. · Is browser mein voice nahi chalta, aap likh kar baat kar sakte hain.", { err: true }); setHands(false); return false; }
+          if (recBusy) return true;
+          stopSpeaking();
+          pauseMainMic();
+          let said = "", gotFinal = false;
+          try { rec = new SR(); } catch (e) { return false; }
+          rec.lang = recLang(); rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
+          rec.onresult = (e) => {
+            let interim = "";
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+              const r = e.results[i];
+              if (r.isFinal) { said += r[0].transcript; gotFinal = true; } else interim += r[0].transcript;
+            }
+            input.placeholder = interim || said || "…";
+          };
+          rec.onerror = (e) => {
+            if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+              setHands(false);
+              push("sara", "Microphone permission is off. Allow the mic for this site, or type your message. · Mic ki permission band hai; site ko mic allow karein ya likh kar baat karein.", { err: true });
+            } else if (e.error === "network") {
+              push("sara", "The browser's speech service is offline. Please type for now. · Speech service abhi uplabdh nahi, likh kar baat karein.", { err: true });
+              setHands(false);
+            } else if (e.error === "audio-capture") {
+              push("sara", "No microphone found. You can type instead.", { err: true }); setHands(false);
+            }
+          };
+          rec.onend = () => {
+            recBusy = false; rec = null; input.placeholder = "Message SARA…";
+            if (state === "listening") setState("idle");
+            const text = said.trim();
+            if (gotFinal && text) { silent = 0; armIdle(); send(text, { voice: true }); }
+            else if (handsFree && ++silent < 3) setTimeout(() => { if (handsFree && state === "idle") listen(); }, 350);
+            else if (!handsFree) releaseMainMic();
+          };
+          try { rec.start(); recBusy = true; setState("listening"); return true; }
+          catch (e) { recBusy = false; return false; }
+        }
+        function stopListening(quiet) { if (rec) { try { quiet ? rec.abort() : rec.stop(); } catch (e) {} } }
+        function setHands(on) {
+          handsFree = !!on; handsBtn.setAttribute("aria-pressed", String(handsFree));
+          if (handsFree) { silent = 0; armIdle(); if (state === "idle") listen(); }
+          else { clearTimeout(idleTimer); if (state === "listening") stopListening(true); }
+          setState(state);
+        }
+        function stopConversation() {
+          setHands(false); stopListening(true); stopSpeaking(); typing(false);
+          setState("idle"); releaseMainMic();
+        }
+        function interruptOrTalk() {
+          if (state === "speaking") { stopSpeaking(); listen(); return; }   // interrupt SARA
+          if (state === "listening") { stopListening(false); return; }
+          listen();
+        }
+
+        // ---- sending
+        const QUICK = {
+          story: ["Ek chhoti si dilchasp kahani sunao", "Tell me a short, fun story"],
+          music: ["Mere liye ek original geet ke bol likho", "Write me some original song lyrics"],
+          joke: ["Koi funny joke sunao", "Tell me a funny joke"],
+          shayari: ["Kuch original shayari sunao", "Share some original poetry"],
+          travel: ["Weekend trip ke liye koi achhi jagah batao", "Suggest a good place for a weekend trip"],
+          game: ["Chalo ek game khelte hain", "Let's play a word game"],
+        };
+        const REMEMBER = /^(?:sara[, ]+)?(?:yaad rakhna(?: ki)?|yaad rakho(?: ki)?|remember(?: that)?|याद रखना(?: कि)?|یاد رکھنا(?: کہ)?)\\s+(.{3,200})$/i;
+        async function send(text, opts) {
+          opts = opts || {};
+          text = String(text || "").trim();
+          if (!text) return;
+          push("user", text);
+          const m = REMEMBER.exec(text);
+          if (m) {
+            const r = addMemory(m[1]);
+            const reply = r === "ok" ? (scriptLang(text) === "en" && lang !== "hi" ? "Got it, I'll remember that." : "Theek hai, yaad rakh liya.")
+              : r === "sensitive" ? "Main passwords, PIN, keys ya exact location yaad nahi rakhti. · I don't store passwords, PINs, keys or exact locations."
+              : "Memory band hai. Settings mein memory on karein. · Memory is off; turn it on in settings.";
+            push("sara", reply); if (opts.voice || handsFree) await afterReply(reply); return;
+          }
+          // Camera commands are handled right here, in the browser.
+          const camOp = window.saraCam && window.saraCam.intent(text);
+          if (camOp) { await runAction({ type: "camera", op: camOp }, text); return; }
+          if (pendingTool === "weather" && !/mausam|weather|मौसम|موسم/i.test(text)) text = text + " ka mausam kaisa hai";
+          pendingTool = null;
+          setState("thinking"); typing(true);
+          let j = null;
+          try {
+            const res = await fetch("/friend/chat", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ message: text, lang, memories: loadMem(), camera: !!(window.saraCam && window.saraCam.isOpen),
+                history: log.slice(0, -1).slice(-(cfg.max_history_turns || 12) * 2).map(x => ({ role: x.role === "user" ? "user" : "model", text: x.text })) }),
+            });
+            j = await res.json().catch(() => null);
+          } catch (e) { j = null; }
+          typing(false);
+          if (!j) { setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); return; }
+          if (j.status === "action" && j.action) { await runAction(j.action, text); return; }
+          const actions = (j.suggest || []).map(s => ({ label: s.label, action: s }));
+          push("sara", j.text || "…", { err: !j.ok, actions });
+          await afterReply(j.text, !j.ok);
+        }
+        async function afterReply(text, isErr) {
+          if (text && !isErr) {
+            if (window.saraCam && window.saraCam.isOpen) document.getElementById("cwCaption") && (document.getElementById("cwCaption").textContent = text, document.getElementById("cwCaption").hidden = false);
+            await speak(text);
+          }
+          setState("idle");
+          if (handsFree) setTimeout(() => { if (handsFree && state === "idle") listen(); }, 350);
+          else releaseMainMic();
+        }
+        // Run an allowlisted action with SARA's existing tools.
+        async function runAction(a, text) {
+          if (!a) return;
+          const hi = scriptLang(text) === "hi" || (lang !== "en" && /\\b(karo|kholo|chalao|sunao|dikhao|batao|hai)\\b/i.test(text || ""));
+          const reply = async (t, extra) => { push("sara", t, extra); await afterReply(t); };
+          const askFirst = (q) => new Promise((resolve) => {
+            const box = $("frConfirm"); $("frConfirmText").textContent = q; box.hidden = false;
+            win.style.zIndex = String(++toolWin.z);          // a tool window opened earlier must not cover the question
+            $("frYes").focus({ preventScroll: true });
+            const done = (v) => { box.hidden = true; $("frYes").onclick = $("frNo").onclick = null; resolve(v); };
+            $("frYes").onclick = () => done(true); $("frNo").onclick = () => done(false);
+          });
+          const tap = (id) => { const b = document.getElementById(id); if (b) b.click(); };
+          if (a.type === "camera") {
+            setState("thinking");
+            if (a.op === "open") push("sara", hi ? "Camera khol rahi hoon…" : "Opening the camera…");
+            const t = await window.saraCam.command(a.op, text, { lang });
+            if (t) await reply(t); else setState("idle");
+            return;
+          }
+          if (a.type === "open") {
+            if (a.app === "maps") { if (window.mapsBox) window.mapsBox.open(); return reply(hi ? "Maps khol diya. Kahan chalna hai?" : "Maps is open. Where would you like to go?"); }
+            if (a.confirm && !(await askFirst(hi ? "Notebook kholkar note likhein?" : "Open the Notebook to write a note?"))) return reply(hi ? "Theek hai, rehne dete hain." : "Okay, I won't.");
+            const ids = { quran: "quranBtn", radio: "radioBtn", notes: "noteBtn", calc: "calcBtn", skills: "skillsBtn" };
+            tap(ids[a.app]);
+            const names = { quran: "Quran", radio: "Radio", notes: "Notebook", calc: "Calculator", skills: "Skills" };
+            return reply(hi ? names[a.app] + " khol diya." : "Opened " + names[a.app] + ".");
+          }
+          if (a.type === "maps" && a.action === "search" && a.google_url) {
+            return reply(hi ? "Yeh rahi aas-paas ki jagahein Google Maps par:" : "Here are places near you on Google Maps:", { actions: [{ label: "Open Google Maps ↗", url: a.google_url }] });
+          }
+          if (a.type === "maps" || a.type === "run") {
+            if (a.confirm && !(await askFirst(hi ? "Yeh kaam karun?" : "Shall I do that?"))) return reply(hi ? "Theek hai." : "Okay.");
+            setState("thinking"); typing(true);
+            let data = null;
+            try {
+              const q = new URLSearchParams({ text: a.type === "maps" ? text : (a.text || text), in_page: "true", allow_ai: "false",
+                                              reply_lang: lang === "en" ? "en" : lang === "hi" || hi ? "hi" : "auto" });
+              const res = await fetch("/run?" + q.toString(), { method: "POST" });
+              data = await res.json();
+            } catch (e) { data = null; }
+            typing(false);
+            if (!data) return reply(hi ? "Yeh kaam abhi nahi ho paya." : "That didn't work right now.", { err: true });
+            if (String(data.kind || "").startsWith("map_") && window.mapsBox) window.mapsBox.handle(data);
+            if (data.kind === "radio" && window.radioBox) { const r = data.data || {}; if (r.action === "stop") window.radioBox.stop(); else window.radioBox.open(); }
+            if (a.tool === "weather" && /शहर|which city|kaun se shahar/i.test(data.message || "")) pendingTool = "weather";
+            return reply(String(data.message || "").slice(0, 2000));
+          }
+        }
+
+        // ---- wiring
+        async function onOpen() {
+          setState("idle");
+          renderAll(); renderMem(); voicesUi();
+          $("frLang").value = lang;
+          try { cfg = Object.assign(cfg, await (await fetch("/friend/config")).json()); } catch (e) {}
+          $("frModelNote").textContent = cfg.enabled
+            ? "AI: Google Gemini (" + (cfg.model || "") + ", free tier). Limit: " + (cfg.daily_limit || "no") + " messages/day on this server."
+            : "Gemini isn't configured on this server yet (GEMINI_API_KEY). Tools and camera still work.";
+          $("frSub").textContent = cfg.enabled ? "AI companion · Gemini" : "AI companion · setup needed";
+          if (!window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus({ preventScroll: true }), 50);
+        }
+        function voicesUi() {
+          const sel = $("frVoice"), cur = store("saraFriendVoice") || "";
+          const list = voices().filter(v => /^(en|hi|ur)/i.test(v.lang));
+          sel.replaceChildren(new Option("Automatic (by language)", ""), ...list.map(v => new Option(v.name + " · " + v.lang, v.voiceURI)));
+          sel.value = cur;
+          const hasUr = voices().some(v => /^ur/i.test(v.lang));
+          $("frVoiceNote").textContent = !synth ? "This browser can't speak replies; they're shown as text."
+            : hasUr ? "" : "No Urdu voice on this device: Urdu-script replies are shown as text. Hindi/Hinglish/Roman Urdu use a Hindi voice.";
+          $("frRate").value = store("saraFriendRate") || "1"; $("frRateOut").textContent = (+$("frRate").value).toFixed(1) + "×";
+        }
+        if (synth && "onvoiceschanged" in synth) synth.addEventListener("voiceschanged", () => { if (!win.hidden) voicesUi(); });
+        $("frForm").addEventListener("submit", (e) => { e.preventDefault(); const t = input.value; input.value = ""; input.style.height = ""; send(t); });
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("frForm").requestSubmit ? $("frForm").requestSubmit() : $("frForm").dispatchEvent(new Event("submit", { cancelable: true })); } });
+        input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 120) + "px"; });
+        // Mic: tap = one turn (or interrupt SARA); press and hold = push-to-talk.
+        let holdT = null, held = false;
+        micBtn.addEventListener("pointerdown", () => { held = false; holdT = setTimeout(() => { held = true; if (state !== "listening") { stopSpeaking(); listen(); } }, 350); });
+        micBtn.addEventListener("pointerup", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
+        micBtn.addEventListener("pointerleave", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
+        micBtn.addEventListener("click", (e) => { if (held) { e.preventDefault(); return; } interruptOrTalk(); });
+        orb.addEventListener("click", interruptOrTalk);
+        handsBtn.addEventListener("click", () => setHands(!handsFree));
+        micMute.addEventListener("click", () => { const on = micMute.getAttribute("aria-pressed") !== "true"; micMute.setAttribute("aria-pressed", String(on)); if (on) { stopListening(true); if (state === "listening") setState("idle"); } });
+        spkMute.addEventListener("click", () => { const on = spkMute.getAttribute("aria-pressed") !== "true"; spkMute.setAttribute("aria-pressed", String(on)); if (on) stopSpeaking(); });
+        replayBtn.addEventListener("click", () => { if (lastReply) speak(lastReply); });
+        stopBtn.addEventListener("click", stopConversation);
+        $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
+        $("frLang").addEventListener("change", (e) => { lang = e.target.value; store("saraFriendLang", lang); });
+        $("frSetBtn").addEventListener("click", () => { const s = $("frSettings"); s.hidden = !s.hidden; $("frSetBtn").setAttribute("aria-expanded", String(!s.hidden)); if (!s.hidden) { renderMem(); voicesUi(); } });
+        $("frSetClose").addEventListener("click", () => { $("frSettings").hidden = true; $("frSetBtn").setAttribute("aria-expanded", "false"); });
+        $("frVoice").addEventListener("change", (e) => store("saraFriendVoice", e.target.value));
+        $("frRate").addEventListener("input", (e) => { store("saraFriendRate", e.target.value); $("frRateOut").textContent = (+e.target.value).toFixed(1) + "×"; });
+        document.querySelectorAll('input[name="frMem"]').forEach(r => r.addEventListener("change", () => setMemMode(r.value)));
+        $("frMemAdd").addEventListener("submit", (e) => { e.preventDefault(); const r = addMemory($("frMemNew").value); if (r === "ok") $("frMemNew").value = ""; else $("frMemNew").setCustomValidity(r === "sensitive" ? "Passwords, PINs, keys and exact locations can't be saved." : "Memory is off."); $("frMemNew").reportValidity(); setTimeout(() => $("frMemNew").setCustomValidity(""), 2000); });
+        $("frMemClear").addEventListener("click", () => { try { localStorage.removeItem("saraFriendMem"); sessionStorage.removeItem("saraFriendMem"); } catch (e) {} renderMem(); });
+        $("frChatClear").addEventListener("click", () => { log = []; sset(sessionStorage, "saraFriendChat", []); renderAll(); });
+        // No background listening: hiding the page stops the conversation.
+        document.addEventListener("visibilitychange", () => { if (document.hidden && !win.hidden) stopConversation(); });
+        window.addEventListener("pagehide", () => stopConversation());
+        return { open: () => tw.open(), close: () => tw.close(), send, listenOnce: () => listen(), stop: stopConversation,
+                 get isOpen() { return !win.hidden; }, get state() { return state; }, get handsFree() { return handsFree; } };
+      })();
+      window.friendBox = friendBox;
 
       // On phones the cloud notice hides itself after a short while.
       // (The notice is added after this script, so wait for the page to finish.)
@@ -12664,6 +13796,7 @@ def create_app() -> FastAPI:
         countdown: bool = True,
         in_page: bool = False,
         reply_lang: str = "",
+        allow_ai: bool = True,
     ):
         if is_cloud:
             text = text[:_MAX_COMMAND_CHARS]
@@ -12694,7 +13827,8 @@ def create_app() -> FastAPI:
         _maybe_countdown(delay_seconds)
         set_muted(True)  # browser handles voice output for web requests
         try:
-            r = dispatch_command(text, camera_seconds=camera_seconds, web_ui=in_page, reply_lang=reply_lang)
+            r = dispatch_command(text, camera_seconds=camera_seconds, web_ui=in_page, reply_lang=reply_lang,
+                                 allow_ai=allow_ai)
         finally:
             set_muted(False)
         return {"ok": r.ok, "message": r.message, "text": text, "async": False, "kind": r.kind, "data": r.data}

@@ -355,8 +355,9 @@ def test_skills_examples_use_the_chat_on_phones(browser, base_url, auth_state):
     assert r["skills"] is True and r["screen"] == "chat" and r["user"], r
 
 
-@pytest.mark.parametrize("app,sheet,inner", [("news", "#mSheetNews", ".news-group"), ("camera", "#mSheetCamera", "#feedPanel"),
-                                             ("logs", "#mSheetLogs", ".log-panel")])
+# Camera is not a sheet any more: the Apps card opens the visible Smart Camera workspace
+# (covered by test_apps_camera_card_opens_visible_workspace in test_friend_camera_e2e.py).
+@pytest.mark.parametrize("app,sheet,inner", [("news", "#mSheetNews", ".news-group"), ("logs", "#mSheetLogs", ".log-panel")])
 def test_apps_open_sheets_with_original_panels(browser, base_url, auth_state, app, sheet, inner):
     page = _phone(browser, base_url, auth_state, 360, 800)
     page.click("#mNavApps")
@@ -413,7 +414,10 @@ def test_orientation_change_keeps_shell_and_closed_map_hidden(browser, base_url,
     page.wait_for_selector("#mMsgs .m-msg.sara:not(.typing)", timeout=10000)
     for w, h in ((844, 390), (390, 844), (932, 430)):
         page.set_viewport_size({"width": w, "height": h})
-        page.wait_for_function("([w, h]) => innerWidth === w && innerHeight === h", arg=[w, h])
+        # The shell sizes itself from --m-vvh, set by the async visualViewport "resize" event,
+        # which can land after innerWidth/innerHeight change. Wait for that signal, then measure.
+        page.wait_for_function("([w, h]) => innerWidth === w && innerHeight === h && "
+                               "getComputedStyle(document.documentElement).getPropertyValue('--m-vvh').trim() === h + 'px'", arg=[w, h])
         r = page.evaluate("({app: getComputedStyle(mApp).display, map: getComputedStyle(mapsWin).display, screen: document.documentElement.dataset.mscreen, msgs: document.querySelectorAll('#mMsgs .m-msg').length, sw: document.documentElement.scrollWidth})")
         tabs = _box(page, ".m-tabbar")
         assert r["app"] == "flex" and r["map"] == "none", (w, r)               # regression: map stayed open in landscape
