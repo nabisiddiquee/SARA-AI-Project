@@ -680,7 +680,10 @@ def create_app() -> FastAPI:
     _vision_budget = _friend.Budget(_friend_settings.vision_daily_limit)
     _friend_cool = _friend.Cooldown(_friend_settings.cooldown_s)
     _FRIEND_HTTP = {"ok": 200, "no_key": 200, "blocked": 200, "quota": 429, "rate_limited": 429,
-                    "too_large": 413, "bad_image": 400, "error": 503}
+                    "too_large": 413, "bad_image": 400, "auth": 502, "model_unavailable": 502,
+                    "invalid_request": 502, "service": 503, "timeout": 504, "network": 503,
+                    "sdk_missing": 503, "error": 503}
+    _friend.log_config(_friend_settings)    # GEMINI_KEY_PRESENT / GEMINI_MODEL (never the key)
 
     @app.get("/friend/config")
     def friend_config():
@@ -5049,6 +5052,15 @@ def create_app() -> FastAPI:
       .cw-foot select { min-height: 36px; border-radius: 10px; border: 1px solid var(--cw-line); background: var(--cw-btn); color: var(--cw-text); width: auto; max-width: min(60vw, 320px); }
       .cw-keep { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; color: var(--cw-text); opacity: .85; }
       .cw-keep input { width: 18px !important; height: 18px; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; }
+      .cw-friend { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; margin-right: 4px; border-radius: 999px;
+        border: 1px solid rgba(244, 114, 182, 0.45); background: rgba(244, 114, 182, 0.14); color: var(--cw-text); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+      .cw-friend[hidden] { display: none; }
+      .cw-friend b { font-weight: 700; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+      .cw-friend[data-state="listening"] { border-color: #38bdf8; background: rgba(56, 189, 248, 0.18); }
+      .cw-friend[data-state="speaking"] { border-color: #f472b6; background: rgba(244, 114, 182, 0.28); }
+      .cw-friend[data-state="listening"] i, .cw-friend[data-state="speaking"] i { animation: cwPulse 1s ease-in-out infinite; }
+      @keyframes cwPulse { 50% { transform: scale(1.2); } }
+      @media (prefers-reduced-motion: reduce) { .cw-friend i { animation: none !important; } }
       .cw-pip { position: fixed; right: 16px; bottom: 16px; z-index: 1085; width: 220px; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #000; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); border: 2px solid #ef4444; }
       .cw-pip[hidden] { display: none; }
       .cw-pip video { width: 100%; height: 100%; object-fit: cover; }
@@ -5667,6 +5679,7 @@ def create_app() -> FastAPI:
         <button type="button" class="cw-btn" id="cwBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <span class="cw-live" id="cwLive" data-on="0"><i aria-hidden="true"></i><b id="cwState">Camera</b></span>
         <span class="cw-sp"></span>
+        <button type="button" class="cw-friend" id="cwFriend" hidden data-state="idle" title="Back to the SARA Friend chat (closes the camera)"><i aria-hidden="true">💖</i><b id="cwFriendState">SARA Friend</b></button>
         <button type="button" class="cw-btn" id="cwMin" aria-label="Minimize camera" title="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 18h14"/></svg></button>
         <button type="button" class="cw-btn" id="cwFull" aria-label="Fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
         <button type="button" class="cw-btn cw-close" id="cwClose" aria-label="Close camera" title="Close camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -7206,6 +7219,32 @@ def create_app() -> FastAPI:
 
       let afterId = 0;
       let pollTimer = null;
+      // One timer per poller: never two requests in flight, nothing while the tab is
+      // hidden (resumes at once when it's shown), slower when nothing new arrives, and
+      // skipped while the panel it feeds isn't on screen (opts.when).
+      function saraPoller(fn, ms, opts) {
+        opts = opts || {};
+        let t = null, busy = false, stopped = false, idle = 0;
+        const delay = () => (opts.idleMs && idle >= (opts.idleAfter || 10) ? opts.idleMs : ms);
+        function schedule(d) { if (!stopped && !t) t = setTimeout(tick, d); }
+        async function tick() {
+          t = null;
+          if (stopped || document.hidden) return;                 // visibilitychange restarts it
+          if (opts.when && !opts.when()) return schedule(opts.checkMs || 3000);   // no request, just look again
+          if (!busy) {
+            busy = true;
+            let got = false;
+            try { got = await fn(); } catch (e) {}
+            busy = false;
+            idle = got ? 0 : idle + 1;
+          }
+          schedule(delay());
+        }
+        document.addEventListener("visibilitychange", () => { if (!document.hidden && !t && !busy && !stopped) { idle = 0; schedule(0); } });
+        schedule(opts.startMs || 0);
+        return { stop() { stopped = true; clearTimeout(t); t = null; }, poke() { idle = 0; if (!t && !busy) schedule(0); } };
+      }
+      window.saraPoller = saraPoller;
       let stream = null;
 
       // --- Typewriter for AI replies (progress shown via the slim proc-bar) ---
@@ -7325,6 +7364,8 @@ def create_app() -> FastAPI:
         btStatusBusy = true;
         try {
           const st = await (await fetch("/bluetooth/state")).json();
+          // Cloud server: Bluetooth is a desktop-only feature, the answer never changes.
+          if (st.mode === "cloud") { clearInterval(btStatusTimer); btStatusTimer = null; text.textContent = "Not available"; return; }
           const conn = (st.paired || []).filter(d => d.connected);
           const auto = st.auto || [];
           row.classList.toggle("on", conn.length > 0);
@@ -7347,8 +7388,8 @@ def create_app() -> FastAPI:
           btStatusBusy = false;
         }
       }
+      let btStatusTimer = setInterval(() => { if (!document.hidden) refreshBtStatus(); }, 15000);
       refreshBtStatus();
-      setInterval(() => { if (!document.hidden) refreshBtStatus(); }, 15000);
 
       // Banner at the top of the screen (same style as the welcome toast).
       function showNotice(title, sub) {
@@ -7391,6 +7432,7 @@ def create_app() -> FastAPI:
           const data = await r.json();
           // The first poll after a (re)load returns old events: history, not new replies.
           const catchUp = afterId === 0;
+          const got = data.events.length > 0;
           for (let e of data.events) {
             afterId = Math.max(afterId, e.id);
             if (e.kind === 'bt_connected' || e.kind === 'bt_disconnected') announceBluetooth(e);
@@ -7408,7 +7450,8 @@ def create_app() -> FastAPI:
             logsEl.textContent += `[${e.kind.toUpperCase()}] ${e.message}\\n`;
             logsEl.scrollTop = logsEl.scrollHeight;
           }
-        } catch {}
+          return got;
+        } catch { return false; }
       }
 
       // --- System Logs: BACKEND pane (server requests + Python warnings/errors) ---
@@ -7473,8 +7516,8 @@ def create_app() -> FastAPI:
         });
         const empty = document.createElement("div"); empty.className = "be-empty"; empty.textContent = "Backend se jud rahe hain…";
         box.append(empty);
-        poll();
-        setInterval(poll, 2000);
+        saraPoller(async () => { const before = after; await poll(); return after !== before; }, 2000,
+          { idleMs: 6000, idleAfter: 10, when: () => box.getClientRects().length > 0 });
       })();
       document.getElementById("actClear")?.addEventListener("click", () => { logsEl.textContent = ""; });
 
@@ -8744,6 +8787,47 @@ def create_app() -> FastAPI:
       // Sara has finished speaking (so she never hears herself). It turns off
       // when you say "stop listening" / "bas karo", press Stop, or stay silent
       // three times in a row.
+      // --- Audio session: exactly one module owns the mic and the speaker -------
+      // ASSISTANT_MODE: the dashboard assistant (Auto Mic, spoken replies, notices).
+      // FRIEND_MODE / FRIEND_CAMERA_MODE: SARA Friend (camera in front or not).
+      // IDLE: nobody (logout / page hidden). Switching owner suspends the old one
+      // (speech cancelled, mic aborted) and bumps an epoch, so a reply or timer
+      // started under the old owner can never speak or listen afterwards.
+      // Media players (radio, Quran, music) are not voices and are left alone.
+      const saraAudio = (() => {
+        let mode = "ASSISTANT_MODE", epoch = 0;
+        const handlers = {};
+        const ownerOf = (m) => (m === "ASSISTANT_MODE" ? "assistant" : m === "IDLE" ? null : "friend");
+        function enter(next) {
+          if (next === mode) return;
+          const before = ownerOf(mode), after = ownerOf(next);
+          mode = next; epoch++;
+          document.documentElement.dataset.audio = next;
+          if (before !== after) {
+            if (before && handlers[before]) { try { handlers[before].suspend(); } catch (e) {} }
+            if (after && handlers[after] && handlers[after].resume) { try { handlers[after].resume(); } catch (e) {} }
+          }
+          window.dispatchEvent(new CustomEvent("sara:audio", { detail: { mode: next } }));
+        }
+        return {
+          get mode() { return mode; }, get epoch() { return epoch; },
+          owns: (who) => ownerOf(mode) === who,
+          valid: (who, tok) => ownerOf(mode) === who && tok === epoch,
+          register: (who, h) => { handlers[who] = h; },
+          enter,
+        };
+      })();
+      window.saraAudio = saraAudio;
+      document.documentElement.dataset.audio = saraAudio.mode;
+      // Logging out or leaving the page: nobody keeps the mic or speaker.
+      document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest('a[href="/logout"]')) saraAudio.enter("IDLE"); }, true);
+      window.addEventListener("pagehide", () => saraAudio.enter("IDLE"));
+      window.addEventListener("pageshow", (e) => {
+        if (!e.persisted) return;
+        const fw = document.getElementById("friendWin");
+        saraAudio.enter(fw && (!fw.hidden || fw.dataset.parked) ? "FRIEND_MODE" : "ASSISTANT_MODE");
+      });
+
       const autoMicToggle = document.getElementById("autoMicToggle");
       // ON by default: after every result Sara listens again, like a live
       // voice conversation. Stays off only if the user turned it off.
@@ -8773,7 +8857,10 @@ def create_app() -> FastAPI:
       // Called after each answer: listen again if Auto Mic is on.
       function resumeAutoMic() {
         // Not while a song plays: the mic would hear the lyrics as commands.
-        if (autoMic && !mediaPlayer.playing && !window.quranPlaying && !window.radioPlaying) setTimeout(() => startListening(), 400);
+        if (!saraAudio.owns("assistant")) return;
+        const tok = saraAudio.epoch;
+        if (autoMic && !mediaPlayer.playing && !window.quranPlaying && !window.radioPlaying)
+          setTimeout(() => { if (saraAudio.valid("assistant", tok)) startListening(); }, 400);
       }
       paintAutoMic();
       autoMicToggle.addEventListener("click", () => {
@@ -8824,9 +8911,10 @@ def create_app() -> FastAPI:
 
       // Built-in browser voices (fallback when neural TTS is unavailable).
       // Resolves when the sentence has finished (so Auto Mic never hears Sara).
-      function speakBrowser(text) {
+      function speakBrowser(text, tok) {
         return new Promise((resolve) => {
           if (!window.speechSynthesis) return resolve();
+          if (tok !== undefined && !saraAudio.valid("assistant", tok)) return resolve();   // owner changed meanwhile
           try {
             window.speechSynthesis.cancel();
             const isHindi = /[ऀ-ॿ]/.test(text);
@@ -8851,20 +8939,22 @@ def create_app() -> FastAPI:
 
       // Neural TTS: fetch a high-quality MP3 from the server and play it.
       let currentAudio = null;
-      function stopSpeaking() {
-        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+      function stopSpeaking(force) {
+        // speechSynthesis is shared with SARA Friend: only cancel it when it's ours.
+        try { if (window.speechSynthesis && (force || saraAudio.owns("assistant"))) window.speechSynthesis.cancel(); } catch (e) {}
         if (currentAudio) {
           try { currentAudio.pause(); } catch (e) {}
           try { URL.revokeObjectURL(currentAudio.src); } catch (e) {}
           currentAudio = null;
         }
       }
-      async function speakNeural(text, lang, gender) {
+      async function speakNeural(text, lang, gender, tok) {
         const url = `/tts?text=${encodeURIComponent(text)}&lang=${lang}&gender=${gender}`;
         const r = await fetch(url);
         if (!r.ok) throw new Error("tts " + r.status);
         const blob = await r.blob();
         if (!blob || blob.size === 0) throw new Error("empty audio");
+        if (tok !== undefined && !saraAudio.valid("assistant", tok)) return;   // SARA Friend took over: stay quiet
         stopSpeaking();
         const audio = new Audio(URL.createObjectURL(blob));
         currentAudio = audio;
@@ -8882,14 +8972,16 @@ def create_app() -> FastAPI:
       // Speak a reply. Returns a promise that resolves when speech is over.
       function speakOut(text) {
         if (!voiceOut || !text) return Promise.resolve();
+        if (!saraAudio.owns("assistant")) return Promise.resolve();   // SARA Friend owns the speaker
+        const tok = saraAudio.epoch;
         const isHindi = /[ऀ-ॿ]/.test(text);
         const isArabic = /[؀-ۿ]/.test(text) && !isHindi;   // e.g. Bismillah before a recitation
         const lang = isArabic ? "ar" : isHindi ? "hi" : "en";
         const gender = assistantGender();
         // Prefer neural TTS; fall back to the browser's built-in voices.
         aiVisual.setState("speaking");
-        return speakNeural(text, lang, gender)
-          .catch(() => speakBrowser(text))
+        return speakNeural(text, lang, gender, tok)
+          .catch(() => speakBrowser(text, tok))
           .finally(() => {
             aiVisual.detachAudio();
             if (aiVisual.state === "speaking") aiVisual.setState("idle");
@@ -9354,6 +9446,7 @@ def create_app() -> FastAPI:
         async function refresh(force) {
           let st;
           try { st = await (await fetch("/bluetooth/state")).json(); } catch (e) { return; }
+          if (st.mode === "cloud" && timer) { clearInterval(timer); timer = null; }   // desktop-only: nothing will change
           const key = JSON.stringify(st);
           if (!force && key === last) return;
           last = key;
@@ -10026,16 +10119,17 @@ def create_app() -> FastAPI:
         return { open, close, refresh };
       })();
       async function startFlow() {
+        if (pollTimer) return;                    // one events poller per page
         logsEl.textContent = "OS_INIT: Establishing secure connection...\\n";
         afterId = 0;
-        await pollLogs();
-        pollTimer = setInterval(pollLogs, 1000);
+        pollTimer = saraPoller(pollLogs, 1000, { idleMs: 3000, idleAfter: 20 });
       }
 
       // --- Connectivity Check ---
       const connStatus = document.getElementById("connStatus");
       const connDot = document.getElementById("connDot");
       setInterval(async () => {
+        if (document.hidden) return;
         try {
           const r = await fetch("/health");
           if (r.ok) {
@@ -10122,11 +10216,13 @@ def create_app() -> FastAPI:
         // Notebook dictation needs the browser's speech engine to itself:
         // pause Sara's listening while it runs (resumed afterwards).
         window.saraVoice = {
-          pause() { if (listening) { userStopped = true; try { recognition.abort(); } catch (e) {} } },
+          // Abort even before "onstart" has fired: a round that is still starting must stop too.
+          pause() { userStopped = true; clearTimeout(micTimeout); try { recognition.abort(); } catch (e) {} },
           resume() { resumeAutoMic(); },
         };
         startListening = () => {
           if (window.noteDictating) return false;
+          if (!saraAudio.owns("assistant")) return false;   // SARA Friend owns the mic
           if (listening) return true;
           userStopped = false;
           heardSomething = false;
@@ -10220,6 +10316,11 @@ def create_app() -> FastAPI:
             try { recognition.stop(); } catch (e) {}
             return;
           }
+          if (!saraAudio.owns("assistant")) {
+            statusEl.textContent = isHindiUI() ? "SARA Friend abhi mic use kar rahi hai. Dashboard mic ke liye Friend band karein."
+                                               : "SARA Friend is using the mic. Close Friend to talk to the dashboard assistant.";
+            return;
+          }
           stopSpeaking();  // interrupt Sara so she isn't heard by the mic
           silentRounds = 0;
           startListening();
@@ -10246,6 +10347,22 @@ def create_app() -> FastAPI:
           statusEl.textContent = "VOICE UNSUPPORTED: use Chrome or Edge (not Firefox) for the mic button.";
         });
       }
+
+      // The assistant gives up the mic and speaker while SARA Friend owns them,
+      // and gets them back (same Voice / Auto Mic settings) when Friend closes.
+      saraAudio.register("assistant", {
+        suspend() {
+          stopSpeaking(true);                           // current + queued speech
+          if (window.saraVoice) window.saraVoice.pause();   // abort recognition, no Auto Mic retry
+          endVoiceUI();
+          if (aiVisual.state === "listening" || aiVisual.state === "speaking") aiVisual.setState("idle");
+          if (saraAudio.mode !== "IDLE") statusEl.textContent = "SARA FRIEND ACTIVE: assistant voice paused.";
+        },
+        resume() {
+          statusEl.textContent = autoMic ? "SYS_READY: assistant voice back. Auto Mic is on: tap the mic or speak after the next answer."
+                                         : "SYS_READY: assistant voice back.";
+        },
+      });
 
       // --- Onboarding: ask name + gender, then greet --------------------------
       const onboardOverlay = document.getElementById("onboardOverlay");
@@ -11578,6 +11695,29 @@ def create_app() -> FastAPI:
         const backdrop = $("camBackdrop"), pip = $("cwPip"), pipVideo = $("cwPipVideo"), devSel = $("cwDevice");
         const PHONE = window.matchMedia("(max-width: 767px), (orientation: landscape) and (max-width: 1000px) and (max-height: 500px)");
         let facing = "user", mirror = true, opening = null, returnFocus = null, lastShot = "", visionBusy = false;
+        // Tool windows (Friend, Maps, Quran, …) open when the camera comes up are
+        // parked (hidden, state kept) and put back when it goes away, so nothing
+        // covers the live preview; the camera then takes the top of the same
+        // window stack that toolWin() uses.
+        let parked = [];
+        function parkWindows() {
+          document.querySelectorAll(".tool-win:not([hidden])").forEach(w => { w.dataset.parked = "camera"; w.hidden = true; parked.push(w); });
+          const top = Math.max(toolWin.z + 1, 1076);
+          backdrop.style.zIndex = String(top); ws.style.zIndex = String(top + 1); toolWin.z = top + 1;
+          syncFriend();
+        }
+        function restoreWindows() {
+          const list = parked; parked = [];
+          list.forEach(w => { if (!w.dataset.parked) return; delete w.dataset.parked; w.hidden = false; w.style.zIndex = String(++toolWin.z); });
+          syncFriend();
+        }
+        function syncFriend() {
+          const fb = window.friendBox, on = !!(fb && fb.active);
+          $("cwFriend").hidden = !on;
+          $("cwMic").querySelector("span").textContent = on ? "SARA" : "Voice";
+          $("cwMic").title = on ? "Talk to SARA Friend" : "Voice command";
+          if (fb) fb.syncAudio();
+        }
         const hiText = (t) => DEVANAGARI.test(t || "") || (!t && typeof isHindiUI === "function" && isHindiUI());
         const say = (hi, h, e) => (hi ? h : e);
 
@@ -11643,6 +11783,7 @@ def create_app() -> FastAPI:
               ws.hidden = false; backdrop.hidden = PHONE.matches; pip.hidden = true;
               ws.classList.toggle("max", PHONE.matches || !!(opts && opts.max));
               document.documentElement.classList.add("cam-open");
+              parkWindows();
               $("cwClose").focus({ preventScroll: true });
             }
             const s = window.saraCamStream && window.saraCamStream();
@@ -11652,10 +11793,16 @@ def create_app() -> FastAPI:
           try { return await opening; } finally { opening = null; }
         }
         // Close: stop every track and put the UI back exactly as it was.
-        function close() {
+        function close(opts) {
           stopWebcamInPage();
           video.srcObject = null; pipVideo.srcObject = null;
+          const wasOpen = !ws.hidden;
           ws.hidden = true; backdrop.hidden = true; pip.hidden = true; consent.hidden = true; caption.hidden = true;
+          if (opts && opts.restore === false) {
+            // Going home: Friend is closed for good and the assistant gets its voice back.
+            parked.forEach(w => { if (w.id === "friendWin" && window.friendBox) window.friendBox.dismiss(); else delete w.dataset.parked; });
+            parked = []; syncFriend();
+          } else if (wasOpen || parked.length) restoreWindows();
           shot.hidden = true; shotBar.hidden = true; lastShot = "";
           document.documentElement.classList.remove("cam-open");
           exitFull();
@@ -11666,7 +11813,9 @@ def create_app() -> FastAPI:
         function minimize() {
           if ($("cwKeep").checked && window.saraCamStream && window.saraCamStream()) {
             ws.hidden = true; backdrop.hidden = true; pip.hidden = false; attach();
+            pip.style.zIndex = String(++toolWin.z + 50);   // the small preview stays above restored windows
             document.documentElement.classList.remove("cam-open");
+            restoreWindows();
           } else close();                        // default: minimizing stops the camera
         }
         function maximize() {
@@ -11786,7 +11935,8 @@ def create_app() -> FastAPI:
           const hi = hiText(text);
           switch (op) {
             case "open": case "fullscreen": {
-              const ok = await open({ max: op === "fullscreen" });
+              // From SARA Friend the camera takes the whole screen (Friend waits behind it).
+              const ok = await open({ max: op === "fullscreen" || !!(window.friendBox && window.friendBox.active) });
               if (op === "fullscreen" && ok) maximize();
               return ok ? say(hi, "Camera khul gaya hai.", "The camera is open.")
                         : say(hi, "Camera nahi khul paaya: " + stateEl.textContent, "The camera didn't open: " + stateEl.textContent);
@@ -11816,7 +11966,7 @@ def create_app() -> FastAPI:
               close();
               return say(hi, "Camera band kar diya.", "The camera is off.");
             case "home":
-              close();
+              close({ restore: false });
               if (window.saraApp && window.saraApp.active) window.saraApp.show("home");
               return say(hi, "Home screen khol di.", "Back to the home screen.");
             case "vision":
@@ -11841,13 +11991,14 @@ def create_app() -> FastAPI:
         devSel.addEventListener("change", () => start({ deviceId: devSel.value }));
         $("cwMic").addEventListener("click", () => {
           // A voice command for the camera, through the Friend voice engine when open, else SARA's mic.
-          if (window.friendBox && window.friendBox.isOpen) window.friendBox.listenOnce();
+          if (window.friendBox && window.friendBox.active) window.friendBox.listenOnce();
           else { const vb = document.getElementById("voiceBtn"); if (vb) vb.click(); }
         });
+        $("cwFriend").addEventListener("click", () => close());     // back to the chat, camera off
         ws.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
         // Leaving the page or logging out always releases the camera.
         window.addEventListener("pagehide", () => stopWebcamInPage());
-        document.addEventListener("click", (e) => { if (e.target.closest('a[href="/logout"]')) close(); }, true);
+        document.addEventListener("click", (e) => { if (e.target.closest('a[href="/logout"]')) close({ restore: false }); }, true);
         window.addEventListener("sara:camera", (e) => {
           if (e.detail && !e.detail.on && !ws.hidden && !opening) { setLive(false); video.srcObject = null; }
           if (e.detail && e.detail.on && !ws.hidden) attach();
@@ -11878,10 +12029,25 @@ def create_app() -> FastAPI:
         let lang = store("saraFriendLang") || "auto";
         let memMode = store("saraFriendMemMode") || "session";
         let handsFree = false, rec = null, recBusy = false, state = "idle", lastReply = null, idleTimer = null, silent = 0;
-        let pendingTool = null, confirmFn = null, speakToken = 0, wasPausedMain = false;
+        let pendingTool = null, confirmFn = null, speakToken = 0;
         const tw = toolWin("friendWin", "friendBtn", () => onOpen());
         const origClose = tw.close;
         tw.close = () => { stopConversation(); origClose(); };
+        // Audio ownership: Friend holds the mic and speaker while it's open, including
+        // while it is parked behind the camera; any way of closing it hands them back.
+        const isActive = () => !win.hidden || !!win.dataset.parked;
+        function claimAudio() {
+          if (!isActive()) return;
+          window.saraAudio.enter(window.saraCam && window.saraCam.isOpen ? "FRIEND_CAMERA_MODE" : "FRIEND_MODE");
+        }
+        new MutationObserver(() => {
+          // Back from behind the camera: replies that arrived meanwhile are at the bottom.
+          if (!win.hidden) { claimAudio(); requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; }); return; }
+          if (win.dataset.parked) { claimAudio(); return; }      // camera in front: Friend keeps the audio
+          stopConversation();                                    // 💖 toggle, ✕, Escape, back, tab switch
+          if (window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
+        }).observe(win, { attributes: true, attributeFilter: ["hidden"] });
+        window.saraAudio.register("friend", { suspend() { stopConversation(); } });
         win.querySelector("[data-close]").addEventListener("click", () => stopConversation());
         $("frBack").addEventListener("click", () => tw.close());
 
@@ -11980,6 +12146,10 @@ def create_app() -> FastAPI:
           stateEl.textContent = STATES[s][0]; hintEl.textContent = STATES[s][1];
           micBtn.setAttribute("aria-pressed", String(s === "listening"));
           stopBtn.hidden = !(s !== "idle" || handsFree);
+          // Compact Friend controls on the camera screen follow the same state.
+          const chip = document.getElementById("cwFriend"), cm = document.getElementById("cwMic");
+          if (chip) { chip.dataset.state = s; document.getElementById("cwFriendState").textContent = s === "idle" ? "SARA Friend" : STATES[s][0]; }
+          if (cm) cm.setAttribute("aria-pressed", String(s === "listening"));
         }
 
         // ---- speech output (browser TTS; Hinglish/Roman Urdu use a Hindi voice, Urdu script an Urdu voice)
@@ -11999,6 +12169,7 @@ def create_app() -> FastAPI:
           return new Promise((resolve) => {
             const token = ++speakToken;
             if (spkMute.getAttribute("aria-pressed") === "true" || !synth || !text) return resolve(false);
+            if (!window.saraAudio.owns("friend")) return resolve(false);   // closed meanwhile: stay quiet
             const v = voiceFor(text);
             if (!v && scriptLang(text) === "ur") { $("frVoiceNote").textContent = "No Urdu voice on this device: Urdu replies are shown as text."; return resolve(false); }
             stopListening(true);                 // never listen while speaking
@@ -12016,14 +12187,10 @@ def create_app() -> FastAPI:
         // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
         const recLang = () => (lang === "hi" ? "hi-IN" : lang === "ur" ? "ur-PK" : lang === "en" ? "en-IN"
           : ((document.getElementById("langSelect") || {}).value || "en-IN"));
-        function pauseMainMic() {
-          if (window.saraVoice && !wasPausedMain) { window.saraVoice.pause(); wasPausedMain = true; }
-          window.noteDictating = true;           // SARA's own Auto Mic stays off while Friend talks
-        }
-        function releaseMainMic() {
-          window.noteDictating = false;
-          if (wasPausedMain && window.saraVoice) { wasPausedMain = false; window.saraVoice.resume(); }
-        }
+        // The dashboard assistant is suspended by the audio session while Friend owns
+        // it, so Friend no longer pauses / resumes SARA's mic itself.
+        function pauseMainMic() { claimAudio(); }
+        function releaseMainMic() {}
         function armIdle() {
           clearTimeout(idleTimer);
           if (handsFree) idleTimer = setTimeout(() => { setHands(false); push("sara", lang === "en" ? "I stopped listening because it was quiet. Tap the mic when you want to talk." : "Kaafi der se awaaz nahi aayi, isliye sunna band kar diya. Baat karni ho to mic dabaiye."); }, (cfg.idle_seconds || 60) * 1000);
@@ -12032,8 +12199,10 @@ def create_app() -> FastAPI:
           if (micMute.getAttribute("aria-pressed") === "true") { hintEl.textContent = "Microphone is muted"; return false; }
           if (!SR) { push("sara", "Voice input isn't supported in this browser. You can type instead. · Is browser mein voice nahi chalta, aap likh kar baat kar sakte hain.", { err: true }); setHands(false); return false; }
           if (recBusy) return true;
-          stopSpeaking();
+          if (!isActive()) return false;
           pauseMainMic();
+          if (!window.saraAudio.owns("friend")) return false;
+          stopSpeaking();
           let said = "", gotFinal = false;
           try { rec = new SR(); } catch (e) { return false; }
           rec.lang = recLang(); rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
@@ -12061,7 +12230,7 @@ def create_app() -> FastAPI:
             if (state === "listening") setState("idle");
             const text = said.trim();
             if (gotFinal && text) { silent = 0; armIdle(); send(text, { voice: true }); }
-            else if (handsFree && ++silent < 3) setTimeout(() => { if (handsFree && state === "idle") listen(); }, 350);
+            else if (handsFree && ++silent < 3) { const tok = window.saraAudio.epoch; setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
             else if (!handsFree) releaseMainMic();
           };
           try { rec.start(); recBusy = true; setState("listening"); return true; }
@@ -12135,7 +12304,7 @@ def create_app() -> FastAPI:
             await speak(text);
           }
           setState("idle");
-          if (handsFree) setTimeout(() => { if (handsFree && state === "idle") listen(); }, 350);
+          if (handsFree) { const tok = window.saraAudio.epoch; setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
           else releaseMainMic();
         }
         // Run an allowlisted action with SARA's existing tools.
@@ -12190,6 +12359,7 @@ def create_app() -> FastAPI:
 
         // ---- wiring
         async function onOpen() {
+          claimAudio();
           setState("idle");
           renderAll(); renderMem(); voicesUi();
           $("frLang").value = lang;
@@ -12239,8 +12409,18 @@ def create_app() -> FastAPI:
         // No background listening: hiding the page stops the conversation.
         document.addEventListener("visibilitychange", () => { if (document.hidden && !win.hidden) stopConversation(); });
         window.addEventListener("pagehide", () => stopConversation());
-        return { open: () => tw.open(), close: () => tw.close(), send, listenOnce: () => listen(), stop: stopConversation,
-                 get isOpen() { return !win.hidden; }, get state() { return state; }, get handsFree() { return handsFree; } };
+        // Leave Friend for good while it's parked behind the camera (e.g. "home screen kholo").
+        function dismiss() {
+          const wasParked = !!win.dataset.parked;
+          delete win.dataset.parked;
+          if (!win.hidden) { tw.close(); return; }
+          stopConversation();
+          if (wasParked && window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
+        }
+        return { open: () => tw.open(), close: () => tw.close(), dismiss, send, listenOnce: () => listen(), stop: stopConversation,
+                 syncAudio: claimAudio,
+                 get isOpen() { return !win.hidden; }, get active() { return isActive(); },
+                 get state() { return state; }, get handsFree() { return handsFree; } };
       })();
       window.friendBox = friendBox;
 

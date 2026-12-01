@@ -94,10 +94,23 @@ def base_url():
     saved = {k: os.environ.get(k) for k in [*ENV, "GOOGLE_MAPS_API_KEY"]}
     os.environ.update(ENV)
     os.environ.pop("GOOGLE_MAPS_API_KEY", None)
+    import importlib
+
     import uvicorn
 
     from my_python_project import server as srv
 
+    # The server runs inside pytest, so a module the server first imports from a worker
+    # thread goes through pytest's assertion-rewrite import hook, which isn't thread-safe:
+    # two requests importing the same module at once can deadlock on the import lock.
+    # Import the server's lazily-loaded modules here, on the main thread, first.
+    for mod in ("ac", "bluetooth", "notes", "routing", "skills", "radio", "quran", "media", "friend",
+                "captures_mail", "inbox", "backend_log", "schedule", "web", "profile_lookup", "news",
+                "neural_tts", "geo", "article", "ai", "actions"):
+        try:
+            importlib.import_module("my_python_project." + mod)
+        except Exception:  # noqa: BLE001  (optional extras may be missing)
+            pass
     app = srv.create_app()
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

@@ -274,7 +274,7 @@ def test_voice_turn_listen_think_speak_and_hands_free(browser, base_url, auth_st
     _open_friend(page)
     page.click("#frHands")                                              # hands-free on: starts listening
     page.wait_for_function("frOrb.dataset.state === 'listening' && window.__listening")
-    paused = page.evaluate("window.noteDictating === true")             # SARA's own Auto Mic held off
+    paused = page.evaluate("window.saraAudio.mode === 'FRIEND_MODE' && !window.saraAudio.owns('assistant')")   # assistant mic held off
     page.evaluate("window.__rec.say('Ek joke sunao')")
     page.wait_for_function("window.__spoken.length === 1")
     states_seen = page.evaluate("frOrb.dataset.state")
@@ -283,7 +283,7 @@ def test_voice_turn_listen_think_speak_and_hands_free(browser, base_url, auth_st
     spoken = page.evaluate("window.__spoken[0]")
     page.click("#frStop")
     page.wait_for_function("frOrb.dataset.state === 'idle' && !window.__listening")
-    released = page.evaluate("window.noteDictating === false")
+    released = page.evaluate("window.saraAudio.mode === 'FRIEND_MODE'")   # Friend still open: it keeps the audio
     page.context.close()
     assert paused and released
     assert states_seen in ("speaking", "idle", "listening")
@@ -367,7 +367,7 @@ def test_closing_friend_stops_listening(browser, base_url, auth_state):
     page.click("#frMic")
     page.wait_for_function("window.__listening")
     page.click("#friendWin .tw-x")
-    page.wait_for_function("!window.__listening && window.noteDictating === false")
+    page.wait_for_function("!window.__listening && window.saraAudio.mode === 'ASSISTANT_MODE'")   # audio handed back
     page.context.close()
 
 

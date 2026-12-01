@@ -347,6 +347,21 @@ for the current terms.
 - **Memory is kept in the user's browser**, not on the server. Render's free
   filesystem is ephemeral, so server-side storage (e.g. SQLite) could not keep
   memories across restarts anyway.
+- **Diagnosing Friend errors:** Render → Logs shows sanitized `[sara]` lines
+  (never the key or any message text):
+  - at startup: `GEMINI_KEY_PRESENT=true|false GEMINI_MODEL=… GEMINI_VISION_MODEL=…`
+  - per request: `GEMINI_REQUEST_STATUS=<HTTP code | timeout | error class>`
+    `GEMINI_ERROR_CATEGORY=<category>` `GEMINI_QUOTA_EXCEEDED=true|false`
+
+  | Category | Meaning | Fix |
+  | --- | --- | --- |
+  | `no_key` | `GEMINI_API_KEY` missing | Add it under Environment and redeploy |
+  | `auth` | Key rejected (400 API_KEY_INVALID / 401 / 403) | Create a new key in AI Studio; check the key's project and restrictions |
+  | `model_unavailable` | 404: `GEMINI_MODEL` not served to this key | Remove `GEMINI_MODEL` (use the default) or set a current model ID |
+  | `invalid_request` | 400 for another reason | Check the logs; usually a model/parameter mismatch |
+  | `quota` / `rate_limited` | 429 | Wait (daily quota resets at midnight Pacific) |
+  | `service` / `timeout` / `network` | Google side or connection problem | Usually temporary; try again |
+  | `sdk_missing` | `google-genai` not installed | Make sure the build installs `requirements.txt` |
 
 ## 9. Troubleshooting
 

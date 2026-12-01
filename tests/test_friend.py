@@ -162,16 +162,73 @@ def test_no_key_never_calls_another_provider(monkeypatch):
 
 @pytest.mark.parametrize("code,msg,status", [
     (429, "RESOURCE_EXHAUSTED: Quota exceeded for metric generate_content_free_tier_requests, limit per day", "quota"),
-    (403, "PERMISSION_DENIED: API key not valid", "no_key"),
-    (500, "INTERNAL", "error"),
+    (429, "RESOURCE_EXHAUSTED: Too many requests, retry in 20s", "rate_limited"),
+    (400, "INVALID_ARGUMENT: API key not valid. Please pass a valid API key. API_KEY_INVALID", "auth"),
+    (401, "UNAUTHENTICATED", "auth"),
+    (403, "PERMISSION_DENIED: API key not valid", "auth"),
+    (404, "NOT_FOUND: models/gemini-x is not found for API version v1beta", "model_unavailable"),
+    (400, "INVALID_ARGUMENT: Request contains an invalid argument.", "invalid_request"),
+    (500, "INTERNAL", "service"),
+    (503, "UNAVAILABLE: The model is overloaded.", "service"),
+    (504, "DEADLINE_EXCEEDED", "timeout"),
 ])
 def test_gemini_errors_are_friendly(monkeypatch, code, msg, status):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     monkeypatch.setattr(friend, "_client", lambda: FakeClient(FakeModels(exc=ApiErr(code, msg))))
     r = friend.chat("Kya haal hai yaar")
     assert not r.ok and r.status == status
+    assert r.text != friend._msg("error", "hinglish")          # a specific message, not the generic one
     if status == "quota":
         assert "quota" in r.text.lower()
+
+
+class ConnectTimeout(Exception):
+    pass
+
+
+class ConnectError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("exc,status", [
+    (ConnectTimeout("timed out"), "timeout"),
+    (ConnectError("Name or service not known"), "network"),
+    (ImportError("No module named 'google.genai'"), "sdk_missing"),
+])
+def test_transport_errors_are_classified(monkeypatch, exc, status):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+
+    def boom():
+        raise exc
+
+    monkeypatch.setattr(friend, "_client", boom)
+    r = friend.chat("hello there")
+    assert not r.ok and r.status == status
+
+
+def test_diagnostic_lines_are_sanitized(monkeypatch, capsys):
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFAKE-TEST-KEY-NOT-REAL-0000000000")
+    monkeypatch.setattr(friend, "_client", lambda: FakeClient(FakeModels(exc=ApiErr(429, "RESOURCE_EXHAUSTED quota per day"))))
+    friend.log_config()
+    friend.chat("my private story about Springfield")
+    out = capsys.readouterr().out
+    assert "GEMINI_KEY_PRESENT=true" in out and "GEMINI_MODEL=" in out
+    assert "GEMINI_REQUEST_STATUS=429" in out and "GEMINI_ERROR_CATEGORY=quota" in out and "GEMINI_QUOTA_EXCEEDED=true" in out
+    assert "AIza" not in out and "Springfield" not in out
+
+
+def test_client_has_a_request_timeout(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    c = friend._client()
+    assert c._api_client._http_options.timeout == friend.REQUEST_TIMEOUT_MS
+
+
+@pytest.mark.parametrize("status,http", [("auth", 502), ("model_unavailable", 502), ("timeout", 504), ("service", 503)])
+def test_friend_chat_http_status_per_error(client, monkeypatch, status, http):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(friend, "chat", lambda *a, **k: friend.Reply(False, friend._msg(status, "en"), status))
+    r = client.post("/friend/chat", json={"message": "tell me something nice"})
+    assert r.status_code == http and r.json()["status"] == status and r.json()["text"] == friend._msg(status, "en")
 
 
 def test_vision_sends_one_image_and_checks_size(gemini):
@@ -278,3 +335,24 @@ def test_run_can_refuse_the_ai_fallback(client, monkeypatch):
     monkeypatch.setattr(ai, "ask_ai", lambda *a, **k: pytest.fail("Friend tool calls must not reach the paid AI"))
     r = client.post("/run", params={"text": "tell me a philosophical riddle about clouds", "allow_ai": "false", "in_page": "true"})
     assert r.status_code == 200 and r.json()["ok"] is False
+
+
+def test_bluetooth_state_in_cloud_says_desktop_only(monkeypatch):
+    # The page stops polling /bluetooth/state when it sees mode == "cloud".
+    monkeypatch.setenv("SARA_MODE", "cloud")
+    monkeypatch.setenv("SARA_PIN", "k7m2qx")
+    monkeypatch.setenv("SARA_SECRET_KEY", "t")
+    from my_python_project import bluetooth
+
+    monkeypatch.setattr(bluetooth, "state", lambda: pytest.fail("cloud must not query Bluetooth"))
+    c = TestClient(server.create_app(), base_url="https://testserver")
+    c.post("/login", data={"pin": "k7m2qx"})
+    r = c.get("/bluetooth/state")
+    assert r.status_code == 403 and r.json()["mode"] == "cloud" and r.json()["ok"] is False
+
+
+def test_bluetooth_state_local_mode_unchanged(client, monkeypatch):
+    from my_python_project import bluetooth
+
+    monkeypatch.setattr(bluetooth, "state", lambda: {"available": True, "paired": []})
+    assert client.get("/bluetooth/state").json() == {"available": True, "paired": []}

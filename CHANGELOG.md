@@ -5,9 +5,84 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ---
 
+## 2026-12-01
+
+### 09:40 AM IST: Friend audio conflict, camera foreground, Gemini errors, polling (branch `fix/sara-friend-audio-camera-gemini`; production runs `fee909c` until merged)
+
+- **Fixed: the dashboard assistant kept talking (and listening) behind SARA
+  Friend.** Opening Friend didn't stop the assistant's speech. A reply
+  still loading from `/tts`, or a queued Auto Mic restart, could start
+  later, so Friend's mic heard SARA's own voice.
+  - New **audio session** (`window.saraAudio`): one owner at a time,
+    `ASSISTANT_MODE`, `FRIEND_MODE`, `FRIEND_CAMERA_MODE` or `IDLE`.
+  - **Opening Friend:** the assistant's current and queued speech is
+    cancelled and its recognition is aborted, including a round that is
+    still starting.
+  - **Stale callbacks:** every reply, fallback voice and Auto Mic timer
+    carries an ownership token, so one started before the switch can never
+    speak or listen afterwards.
+  - **Closing Friend** (any way: ✕, 💖, Escape, back, tab switch): Friend's
+    speech and mic stop and the assistant gets the audio back with the same
+    Voice and Auto Mic settings. Nothing queued earlier is replayed.
+  - **Unchanged:** radio, Quran and music players. Logout and leaving the
+    page set `IDLE`.
+- **Fixed: "Camera open karo" in Friend left the Friend window on top of the
+  camera.** The camera workspace had a fixed `z-index: 1080`, while every
+  tool window gets `++toolWin.z` (from 1060) on each open and click, so
+  after about 20 clicks in Friend it covered the camera.
+  - Opening the camera now **parks** the open tool windows (hidden, state
+    and conversation kept) and takes the top of the same window stack.
+  - From Friend, the camera fills the screen on desktop and is full screen
+    on phones.
+  - A compact **💖 SARA Friend** chip shows listening / thinking /
+    speaking, the camera's mic button talks to Friend, and replies appear
+    as captions.
+  - Closing the camera releases the stream and restores Friend with its
+    conversation; the assistant stays muted while Friend is active.
+    "Home screen kholo" closes both and gives the voice back to the
+    assistant.
+- **Fixed: one generic Gemini error for every failure.** Errors now have
+  their own categories and messages: invalid request (400), key rejected
+  (401/403), model unavailable (404), quota or rate limit (429), service
+  down (5xx), timeout, network, library missing.
+  - Requests time out after 30 s, and the SDK import is inside the error
+    handling.
+  - Sanitized log lines: `GEMINI_KEY_PRESENT`, `GEMINI_MODEL`,
+    `GEMINI_REQUEST_STATUS`, `GEMINI_ERROR_CATEGORY`,
+    `GEMINI_QUOTA_EXCEEDED`. The key, messages and images are never logged.
+  - `gemini-3.5-flash-lite` was checked against Google's models page: it is
+    a current stable model with a free tier. There's still no paid
+    fallback.
+- **Fixed: unnecessary background requests.**
+  - `/events` used a 1 s `setInterval` with no in-flight guard, so a slow
+    server stacked overlapping requests. It now runs one request at a time,
+    slows to 3 s when idle and pauses while the tab is hidden.
+  - `/logs/backend` polls only while its panel is on screen and the tab is
+    visible.
+  - `/bluetooth/state` stops after the cloud server answers "desktop only";
+    local mode is unchanged.
+  - `/health` is skipped while the tab is hidden.
+- **Fixed (tests):** the in-process e2e server could deadlock when two
+  requests imported a module for the first time at once, because pytest's
+  assertion-rewrite import hook isn't thread-safe. The fixture now imports
+  those modules up front. This doesn't affect production.
+- **Tests:**
+  - New `tests/e2e/test_audio_session_e2e.py`: 17 tests × Chromium and
+    WebKit. It covers the assistant being silenced, pending and fallback
+    speech dropped, no overlapping recognition, settings restored, rapid
+    switching, the camera parking Friend and restoring it, home and logout
+    cleanup, camera permission denied, both themes, Gemini error messages,
+    polling overlap and hidden-tab pause, and cloud Bluetooth.
+  - 18 new backend tests: Gemini error categories, transport errors,
+    sanitized diagnostics, request timeout, HTTP codes, and the Bluetooth
+    responses.
+  - Full suite: 535 backend passed (6 skipped), 314 browser passed, 0
+    failed. Audio, camera and microphone were simulated; no physical
+    device or live Gemini key was used.
+
 ## 2026-11-30
 
-### 10:00 PM: SARA Friend companion and Smart Camera (branch `feature/sara-friend-companion`, not yet committed)
+### 10:00 PM: SARA Friend companion and Smart Camera (branch `feature/sara-friend-companion`, merged in PR #5)
 - **New: SARA Friend**, a personal AI companion (💖 in the desktop header,
   a Friend tab and Apps card on phones). It runs on **Google Gemini**
   (`google-genai`, default model `gemini-3.5-flash-lite`, set with
