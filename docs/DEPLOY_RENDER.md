@@ -374,3 +374,12 @@ for the current terms.
 | Mic button does nothing | Use Chrome, Edge or Safari over HTTPS and allow microphone permission |
 | AI replies "no API key" | Set `ANTHROPIC_API_KEY` and redeploy |
 | Deploy stuck "in progress" | Check Render's logs. The deploy only goes live after `/health` returns 200 |
+
+
+### Friend diagnostics (hotfix)
+
+Failures log one line with: `GEMINI_KEY_PRESENT`, `GEMINI_MODEL`, `GEMINI_SDK_VERSION`,
+`GEMINI_UPSTREAM_HTTP_STATUS` (Google's HTTP status; our own response code is separate),
+`GEMINI_EXCEPTION_TYPE`, `GEMINI_ERROR_CATEGORY`, `GEMINI_QUOTA_EXCEEDED`, `GEMINI_ERROR_MESSAGE`
+(sanitized, 200 chars). While logged in, open `/friend/diagnose` to check the key, the model
+(`models.get`) and one tiny generation; it returns sanitized JSON only. It uses the free tier.
