@@ -338,7 +338,9 @@ def route_message(text: str) -> dict | None:
 class Reply:
     ok: bool
     text: str
-    status: str = "ok"   # ok | no_key | quota | rate_limited | blocked | error | too_large | bad_image
+    # ok | no_key | auth | model_unavailable | invalid_request | quota | rate_limited | service |
+    # timeout | network | sdk_missing | blocked | error | too_large | bad_image
+    status: str = "ok"
     meta: dict = field(default_factory=dict)
 
 
@@ -354,6 +356,20 @@ def _msg(status: str, lang: str) -> str:
                          "Give me a moment, please try again in a few seconds."),
         "blocked": ("Is baare mein main madad nahi kar sakti. Kuch aur baat karein?",
                     "I can't help with that one. Shall we talk about something else?"),
+        "auth": ("Gemini ne server ki API key ko mana kar diya. Admin ko GEMINI_API_KEY check karni hogi.",
+                 "Gemini rejected the server's API key. The admin needs to check GEMINI_API_KEY."),
+        "model_unavailable": ("Chuna gaya Gemini model abhi uplabdh nahi hai. Admin ko GEMINI_MODEL check karna hoga.",
+                              "The selected Gemini model isn't available. The admin needs to check GEMINI_MODEL."),
+        "invalid_request": ("Gemini ne yeh request sweekar nahi ki. Sawaal thoda badal kar phir try karein.",
+                            "Gemini didn't accept that request. Try rephrasing and send it again."),
+        "service": ("Gemini service abhi busy ya band hai. Ek-do minute baad try karein.",
+                    "The Gemini service is busy or down right now. Please try again in a minute or two."),
+        "timeout": ("Gemini se jawab aane mein bahut der lag gayi. Phir se try karein.",
+                    "Gemini took too long to answer. Please try again."),
+        "network": ("Server Gemini tak pahunch nahi pa raha (network). Thodi der baad try karein.",
+                    "The server can't reach Gemini (network problem). Please try again shortly."),
+        "sdk_missing": ("Server par Gemini library install nahi hai. Admin ko google-genai install karni hogi.",
+                        "The Gemini library isn't installed on the server. The admin needs to install google-genai."),
         "error": ("Abhi AI se jud nahi pa rahi. Thodi der baad try karein.",
                   "I can't reach the AI right now. Please try again shortly."),
         "too_large": ("Yeh tasveer bahut badi hai.", "That image is too large."),
@@ -364,30 +380,78 @@ def _msg(status: str, lang: str) -> str:
     return h if (hi or ur) else e
 
 
+REQUEST_TIMEOUT_MS = 30_000        # a hung request must not hold a worker forever
+
+
 def _client():
     from google import genai
+    from google.genai import types
 
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip(),
+                        http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
+
+
+def _http_code(err: Exception):
+    code = getattr(err, "code", None) or getattr(err, "status_code", None)
+    return code if isinstance(code, int) else None
 
 
 def _classify_error(err: Exception) -> str:
-    code = getattr(err, "code", None) or getattr(err, "status_code", None)
+    """Map a Gemini / SDK / transport failure to a category (see ``_msg``)."""
+    if isinstance(err, ImportError):
+        return "sdk_missing"
+    code = _http_code(err)
+    name = type(err).__name__
     text = (str(getattr(err, "status", "")) + " " + str(err)).upper()
-    if code == 429 or "RESOURCE_EXHAUSTED" in text or "QUOTA" in text:
-        return "quota" if ("QUOTA" in text or "PER DAY" in text or "RESOURCE_EXHAUSTED" in text) else "rate_limited"
-    if code in (401, 403) or "API_KEY" in text or "PERMISSION_DENIED" in text:
-        return "no_key"
+    if "TIMEOUT" in name.upper() or "TIMED OUT" in text or "DEADLINE_EXCEEDED" in text or code == 504:
+        return "timeout"
+    if code == 429 or "RESOURCE_EXHAUSTED" in text:
+        return "quota" if ("QUOTA" in text or "PER DAY" in text or "PERDAY" in text) else "rate_limited"
+    if code in (401, 403) or "API_KEY_INVALID" in text or "API KEY NOT VALID" in text or "PERMISSION_DENIED" in text \
+            or "UNAUTHENTICATED" in text:
+        return "auth"
+    if code == 404 or "NOT_FOUND" in text:
+        return "model_unavailable"
+    if code == 400 or "INVALID_ARGUMENT" in text or "FAILED_PRECONDITION" in text:
+        return "invalid_request"
+    if code is not None and 500 <= code <= 599:
+        return "service"
+    if name in ("ConnectError", "ConnectionError", "NetworkError", "RemoteProtocolError", "ReadError",
+                "gaierror", "SSLError", "ProxyError") or isinstance(err, (ConnectionError, OSError)):
+        return "network"
     return "error"
 
 
-def _log_failure(where: str, err: Exception) -> None:
-    # Error class and status only: never the prompt, the reply or the image.
+def _diag(*parts: str, level: str = "INFO") -> None:
+    # Sanitized key=value lines for Render's log: never the key, prompts, replies or images.
+    line = " ".join(parts)
+    print(f"[sara] {line}", flush=True)
     try:
         from . import backend_log
 
-        backend_log.add("WARNING", "friend", f"{where} failed: {type(err).__name__} {getattr(err, 'code', '')}".strip())
+        backend_log.add(level, "friend", line)
     except Exception:  # noqa: BLE001
         pass
+
+
+def log_config(settings: Settings | None = None) -> None:
+    s = settings or Settings.from_env()
+    _diag(f"GEMINI_KEY_PRESENT={'true' if has_key() else 'false'}", f"GEMINI_MODEL={s.model}",
+          f"GEMINI_VISION_MODEL={s.vision_model}")
+
+
+def _log_failure(where: str, err: Exception) -> None:
+    # Status code, category and error class only: never the prompt, the reply or the image.
+    cat = _classify_error(err)
+    code = _http_code(err)
+    status = str(code) if code else ("timeout" if cat == "timeout" else type(err).__name__)
+    _diag(f"GEMINI_CALL={where}", f"GEMINI_REQUEST_STATUS={status}", f"GEMINI_ERROR_CATEGORY={cat}",
+          f"GEMINI_QUOTA_EXCEEDED={'true' if cat == 'quota' else 'false'}", level="WARNING")
+
+
+def _log_ok(where: str, model: str) -> None:
+    _diag(f"GEMINI_CALL={where}", f"GEMINI_MODEL={model}", "GEMINI_REQUEST_STATUS=200",
+          "GEMINI_ERROR_CATEGORY=none", "GEMINI_QUOTA_EXCEEDED=false")
 
 
 def _text_of(resp) -> str:
@@ -403,18 +467,20 @@ def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode:
     msg_lang = detect_language(message)
     reply_lang = lang if lang in ("en", "hi", "ur") else msg_lang
     if not has_key():
+        _diag("GEMINI_KEY_PRESENT=false", "GEMINI_REQUEST_STATUS=skipped", "GEMINI_ERROR_CATEGORY=no_key",
+              "GEMINI_QUOTA_EXCEEDED=false", level="WARNING")
         return Reply(False, _msg("no_key", reply_lang), "no_key")
-    from google.genai import types
-
-    contents = []
-    for turn in clean_history(history, s.history_turns * 2):
-        contents.append(types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]))
-    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message[:MAX_MESSAGE_CHARS])]))
-    cfg = types.GenerateContentConfig(
-        system_instruction=build_system(lang, clean_memories(memories), mode),
-        max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95,
-    )
     try:
+        from google.genai import types
+
+        contents = []
+        for turn in clean_history(history, s.history_turns * 2):
+            contents.append(types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]))
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message[:MAX_MESSAGE_CHARS])]))
+        cfg = types.GenerateContentConfig(
+            system_instruction=build_system(lang, clean_memories(memories), mode),
+            max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95,
+        )
         resp = _client().models.generate_content(model=s.model, contents=contents, config=cfg)
     except Exception as e:  # noqa: BLE001
         _log_failure("chat", e)
@@ -422,7 +488,10 @@ def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode:
         return Reply(False, _msg(st, reply_lang), st)
     text = _text_of(resp)
     if not text:
+        _diag("GEMINI_CALL=chat", "GEMINI_REQUEST_STATUS=200", "GEMINI_ERROR_CATEGORY=empty_or_blocked",
+              "GEMINI_QUOTA_EXCEEDED=false", level="WARNING")
         return Reply(False, _msg("blocked", reply_lang), "blocked")
+    _log_ok("chat", s.model)
     return Reply(True, text, "ok", {"lang": detect_language(text), "model": s.model})
 
 
@@ -440,16 +509,16 @@ def vision(image_b64: str, mime: str, question: str, *, lang: str = "auto",
         return Reply(False, _msg("too_large", reply_lang), "too_large")
     if not has_key():
         return Reply(False, _msg("no_key", reply_lang), "no_key")
-    from google.genai import types
-
     q = (question or "").strip()[:500] or "What is in this picture?"
-    cfg = types.GenerateContentConfig(
-        system_instruction=build_system(lang, [], "") + "\n\nYou are looking at ONE photo the user chose to "
-        "share from their camera. Describe what matters, read visible text if asked, be honest when unsure, "
-        "and do not guess people's identities.",
-        max_output_tokens=min(s.max_tokens, 600), temperature=0.4,
-    )
     try:
+        from google.genai import types
+
+        cfg = types.GenerateContentConfig(
+            system_instruction=build_system(lang, [], "") + "\n\nYou are looking at ONE photo the user chose to "
+            "share from their camera. Describe what matters, read visible text if asked, be honest when unsure, "
+            "and do not guess people's identities.",
+            max_output_tokens=min(s.max_tokens, 600), temperature=0.4,
+        )
         resp = _client().models.generate_content(
             model=s.vision_model, config=cfg,
             contents=[types.Part.from_bytes(data=data, mime_type=mime), types.Part.from_text(text=q)])
@@ -460,4 +529,5 @@ def vision(image_b64: str, mime: str, question: str, *, lang: str = "auto",
     text = _text_of(resp)
     if not text:
         return Reply(False, _msg("blocked", reply_lang), "blocked")
+    _log_ok("vision", s.vision_model)
     return Reply(True, text, "ok", {"lang": detect_language(text), "model": s.vision_model})
