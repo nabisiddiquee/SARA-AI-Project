@@ -7,6 +7,42 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-12-02
 
+### SARA Friend: audible verified voice, natural personality, minimal voice screen (branch `fix/sara-natural-voice-companion`)
+
+- **Voice root cause (measured on production):** Friend spoke only through the browser's speech engine.
+  The page can't verify that output: engines report start/end whether or not sound reaches the speaker,
+  "Speaking" was shown before the engine even started, and the chosen voice depended on the device
+  (a compact Hindi voice reading Latin-script Hinglish, another voice for English, none for Urdu).
+  Production `/tts` was healthy (real MP3, 1.9-4.6 s, RMS 0.08-0.11).
+  **Fix:** Friend now speaks with the free neural voice (`/tts`, Edge voices, no key) in one `<audio>` element.
+  "Speaking" is shown only once the element is really playing, and an analyser measures the actual signal,
+  which also drives the orb. Browser speech is the fallback; if both fail, a sanitized error (for example
+  "SARA's online voice didn't answer (503)") and Replay are shown. The first sentence is fetched
+  separately so the voice starts quickly; there is a short pause between parts. The pace is unhurried
+  (`style=friend`: +0% instead of the assistant's +25%), and one voice is kept per conversation:
+  **Swara (`hi-IN-SwaraNeural`) is the default for Hindi and Hinglish** (chosen after a listening review),
+  Neerja (Indian English) for English, and Gul for Urdu script.
+- **Fixed during testing:** with the neural voice down and no Urdu voice on the device, the browser
+  fallback read Urdu script with a different-language voice; it now stays silent and shows the error instead.
+- **Urdu voice fix:** `ur-PK-UzmaNeural` returns no audio when a volume boost is set (reproduced), so
+  Urdu now uses `ur-IN-GulNeural`, and any voice that rejects the boost is retried at normal volume.
+- **Personality:** a new Friend prompt (talks like a close friend, short spoken-style sentences, no
+  markdown or emojis, matches language and mood, one follow-up question when useful, no repeated
+  self-introduction or model name, honest about being an AI, no invented personal experiences).
+  The Gemini client, model, keys and limits are unchanged.
+- **Screen:** a minimal header (SARA plus a connection dot, one options menu, window buttons), a large fluid
+  orb (breathing / listening / thinking / audio-reactive speaking), a short status line, optional live
+  captions, and a dock with Camera, Keyboard (Text mode), a large Mic, Stop/Replay and End. Hands-free, captions,
+  mute speaker/mic, language, conversation and settings are in the options menu. Settings adds
+  "Test SARA's voice", which reports what really played. Gemini branding is gone from the main screen.
+- **Tests:** new `tests/test_neural_tts.py`; real-engine e2e updated for neural-first (including "never
+  shows Speaking when no audio plays" and "browser voice takes over when the neural voice is down").
+  The older tests' fake speech engine now fires `start` like real engines do.
+  Focused results (Chromium): unit 218 passed; real-voice + UI e2e 19/19; camera / audio-session /
+  real-audio 54/55, with the one failure (the Urdu fallback above) fixed and re-run (3 targeted tests passed).
+  The full 55 were not re-run, and WebKit / the full regression suite were not run. Not verified: real phones and
+  audibility through physical speakers. Screenshots: `docs/screenshots/2026-12-02-sara-friend-natural-voice/`.
+
 ### SARA Friend redesign: voice-first companion screen (branch `feature/sara-friend-voice-ui`)
 
 The Friend window is now a voice-first companion with its own look (dark navy, indigo/purple, a little

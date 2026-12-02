@@ -75,6 +75,7 @@ Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
   speak(u) { if (!u.text) return;   // Friend's silent tap-to-unlock utterance (phones), not speech
              window.__events.push('speak'); window.__spoken.push({ text: u.text, lang: u.voice ? u.voice.lang : '', rate: u.rate });
              window.__utter = u; if (window.__listening) window.__events.push('OVERLAP');
+             setTimeout(() => { if (window.__utter === u && u.onstart) u.onstart({}); }, 0);   // real engines fire "start"
              if (window.__autoFinish !== false) setTimeout(() => { if (window.__utter === u) { window.__utter = null; u.onend && u.onend(); } }, 150); },
   cancel() { window.__cancels++; const u = window.__utter; window.__utter = null; if (u && u.onend) u.onend(); },
   getVoices() { return VOICES; }, addEventListener() {}, speaking: false } });
@@ -125,14 +126,24 @@ def _open_friend(page):
         page.evaluate("window.friendBox.open()")
     page.wait_for_selector("#friendWin:not([hidden])")
     # Friend opens voice-first with the transcript collapsed; these tests read the chat, so expand it.
-    page.click("#frHist")
+    _opt(page, "#frHist")
     # SARA's own welcome greeting may have spoken on page load: measure Friend only.
     page.evaluate("window.__events = []; window.__spoken = []; window.__cancels = 0")
 
 
 def _send(page, text):
-    page.fill("#frInput", text)
-    page.press("#frInput", "Enter")
+    if page.locator("#frInput").is_visible():
+        page.fill("#frInput", text)
+        page.press("#frInput", "Enter")
+    else:                                       # Voice mode has no text field: same send path as speech
+        page.evaluate("t => void friendBox.send(t)", text)
+
+
+def _opt(page, sel):
+    """Controls that live in the Friend options menu (⋯): open it first when needed."""
+    if not page.locator(sel).is_visible():
+        page.click("#frMoreBtn")
+    page.click(sel)
 
 
 def _last_sara(page):
@@ -191,11 +202,15 @@ def test_conversation_in_english_hindi_and_urdu(browser, base_url, auth_state):
 def test_language_choice_quick_options_and_markdown(browser, base_url, auth_state):
     page = _friend_page(browser, base_url, auth_state)
     _open_friend(page)
+    page.click("#frMoreBtn")
     page.select_option("#frLang", "ur")
+    page.keyboard.press("Escape")
     page.click("#frQuick [data-say=joke]")
     b = _last_sara(page)
     strong = b.evaluate("b => !!b.querySelector('strong')")
+    page.click("#frMoreBtn")
     page.select_option("#frLang", "en")
+    page.keyboard.press("Escape")
     page.click("#frQuick [data-say=story]")
     page.wait_for_function("document.querySelectorAll('#frMsgs .fr-msg.sara:not(.typing)').length === 2")
     bodies = page._bodies
@@ -275,7 +290,7 @@ def test_casual_travel_chat_offers_maps(browser, base_url, auth_state):
 def test_voice_turn_listen_think_speak_and_hands_free(browser, base_url, auth_state):
     page = _friend_page(browser, base_url, auth_state)
     _open_friend(page)
-    page.click("#frHands")                                              # hands-free on: starts listening
+    _opt(page, "#frHands")                                              # hands-free on: starts listening
     page.wait_for_function("frOrb.dataset.state === 'listening' && window.__listening")
     paused = page.evaluate("window.saraAudio.mode === 'FRIEND_MODE' && !window.saraAudio.owns('assistant')")   # assistant mic held off
     page.evaluate("window.__rec.say('Ek joke sunao')")
@@ -312,7 +327,7 @@ def test_interrupt_while_speaking_and_replay(browser, base_url, auth_state):
 def test_mic_permission_denied_and_unsupported_fall_back_to_text(browser, base_url, auth_state):
     page = _friend_page(browser, base_url, auth_state)
     _open_friend(page)
-    page.click("#frHands")
+    _opt(page, "#frHands")
     page.wait_for_function("window.__listening")
     page.evaluate("window.__rec.fail('not-allowed')")
     msg = _last_sara(page).text_content()
@@ -339,11 +354,11 @@ def test_voice_choice_by_language_and_mutes(browser, base_url, auth_state):
     _send(page, "Hello there")
     page.wait_for_function("window.__spoken.length === 1")
     en_voice = page.evaluate("window.__spoken[0].lang")
-    page.click("#frSpkMute")
+    _opt(page, "#frSpkMute")
     _send(page, "Hello again")
     page.wait_for_function("document.querySelectorAll('#frMsgs .fr-msg.sara:not(.typing)').length === 3")
     muted = page.evaluate("window.__spoken.length")
-    page.click("#frMicMute")
+    _opt(page, "#frMicMute")
     page.click("#frMic")
     mic_muted = page.evaluate("[window.__events.filter(e => e === 'listen').length, frHint.textContent]")
     page.context.close()
@@ -356,7 +371,7 @@ def test_hands_free_stops_after_silence_timeout(browser, base_url, auth_state):
     page = _friend_page(browser, base_url, auth_state, config={"enabled": True, "model": "gemini-3.5-flash-lite",
                                                               "idle_seconds": 1, "max_history_turns": 12, "max_memories": 12})
     _open_friend(page)
-    page.click("#frHands")
+    _opt(page, "#frHands")
     page.wait_for_function("window.__listening")
     page.wait_for_function("frHands.getAttribute('aria-pressed') === 'false'", timeout=8000)
     msg = _last_sara(page).text_content()
@@ -388,7 +403,7 @@ def test_memory_add_use_edit_delete_and_privacy(browser, base_url, auth_state):
     _send(page, "Ek kahani sunao")
     page.wait_for_function("document.querySelectorAll('#frMsgs .fr-msg.sara:not(.typing)').length === 3")
     sent = page._bodies[-1]["memories"]
-    page.click("#frSetBtn")
+    _opt(page, "#frSetBtn")
     items = page.eval_on_selector_all("#frMemList input", "els => els.map(e => e.value)")
     page.fill("#frMemList input", "mujhe Faiz ki ghazalein pasand hain")
     page.press("#frMemList input", "Enter")
@@ -407,13 +422,13 @@ def test_memory_modes_and_session_isolation(browser, base_url, auth_state):
     _open_friend(page)
     _send(page, "Remember that I love bedtime stories")
     _last_sara(page)
-    page.click("#frSetBtn")
+    _opt(page, "#frSetBtn")
     page.check('input[name="frMem"][value="device"]')                  # consent: save on this device
     page.click("#frSetClose")
     page.reload()
     page.wait_for_function("!!window.friendBox")
     _open_friend(page)
-    page.click("#frSetBtn")
+    _opt(page, "#frSetBtn")
     kept = page.eval_on_selector_all("#frMemList input", "els => els.map(e => e.value)")
     page.check('input[name="frMem"][value="off"]')
     page.click("#frSetClose")

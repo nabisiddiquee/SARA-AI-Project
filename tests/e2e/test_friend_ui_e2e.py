@@ -48,6 +48,7 @@ def test_opens_voice_first_with_transcript_collapsed(browser, base_url, auth_sta
                                 online: frOnlineText.textContent, mic: frMic.getBoundingClientRect().width })""")
     _send(page, "hi")
     page.wait_for_function("document.querySelectorAll('#frMsgs .fr-msg').length === 2")
+    page.click("#frMoreBtn")
     page.click("#frHist")
     opened = page.evaluate("""({ msgs: getComputedStyle(frMsgs).display, exp: frHist.getAttribute('aria-expanded'),
                                  bubbles: document.querySelectorAll('#frMsgs .fr-msg').length })""")
@@ -83,19 +84,18 @@ def test_text_mode_stops_voice_at_once_and_keeps_history(browser, base_url, auth
     _open_friend(page)
     _send(page, "kahani")
     page.wait_for_function(f"window.__audios.some({PLAYING})", timeout=15000)
-    page.click("#frModeBtn")
-    page.click("#frModeMenu [data-mode=text]")
+    page.click("#frKbd")                                            # keyboard = Text mode
     page.wait_for_timeout(150)
     r = page.evaluate(f"""({{ playing: window.__audios.filter({PLAYING}).length, state: friendBox.state, mode: friendWin.dataset.mode,
                             bubbles: document.querySelectorAll('#frMsgs .fr-msg').length, msgs: getComputedStyle(frMsgs).display,
-                            dock: getComputedStyle(document.querySelector('.fr-ctrls')).display, label: frModeLabel.textContent }})""")
+                            dock: getComputedStyle(document.querySelector('.fr-ctrls')).display, input: getComputedStyle(frForm).display }})""")
     spoke = page.evaluate("window.__frSpoke || 0")
     _send(page, "aur batao")
     page.wait_for_function("document.querySelectorAll('#frMsgs .fr-msg').length === 4")
     page.wait_for_timeout(1500)
     later = page.evaluate(f"({{ spoke: window.__frSpoke || 0, playing: window.__audios.filter({PLAYING}).length }})")
     page.context.close()
-    assert r == {"playing": 0, "state": "idle", "mode": "text", "bubbles": 2, "msgs": "flex", "dock": "none", "label": "Text"}, r
+    assert r == {"playing": 0, "state": "idle", "mode": "text", "bubbles": 2, "msgs": "flex", "dock": "none", "input": "flex"}, r
     assert later == {"spoke": spoke, "playing": 0}, later          # text mode replies are not spoken
 
 
@@ -103,18 +103,17 @@ def test_muted_state_and_mode_menu_keyboard(browser, base_url, auth_state):
     _chromium(browser)
     page = _voice_page(browser, base_url, auth_state)
     _open_friend(page)
+    page.click("#frMoreBtn")
     page.click("#frSpkMute")
-    muted = page.evaluate("[frState.textContent, frOrb.dataset.muted]")
-    page.click("#frModeBtn")
-    page.wait_for_selector("#frModeMenu:not([hidden])")
+    muted = page.evaluate("[frState.textContent, frOrb.dataset.muted, frSpkMute.getAttribute('aria-checked')]")
     page.keyboard.press("Escape")                                   # closes the menu, not Friend
-    r = page.evaluate("({ menu: frModeMenu.hidden, open: !friendWin.hidden })")
+    r = page.evaluate("({ menu: frMore.hidden, open: !friendWin.hidden })")
     page.context.set_offline(True)
     page.evaluate("window.dispatchEvent(new Event('offline'))")
     off = page.evaluate("frOnlineText.textContent")
     page.context.set_offline(False)
     page.context.close()
-    assert muted == ["Muted", "1"], muted
+    assert muted == ["Muted", "1", "true"], muted
     assert r == {"menu": True, "open": True}, r
     assert off == "Offline"
 
@@ -165,10 +164,10 @@ def test_mobile_fullscreen_touch_controls_no_overflow(browser, base_url, auth_st
     _mobile_open(page)
     r = page.evaluate("""() => {
       const W = innerWidth, H = innerHeight, win = friendWin.getBoundingClientRect();
-      const ids = ['frBack', 'frModeBtn', 'frLang', 'frSetBtn', 'frHands', 'frMicMute', 'frMic', 'frSpkMute', 'frCam', 'frSend'];
+      const ids = ['frBack', 'frMoreBtn', 'frCam', 'frKbd', 'frMic', 'frReplay', 'frEnd'];
       const boxes = ids.map(id => [id, document.getElementById(id).getBoundingClientRect()]);
       const bad = boxes.filter(([, b]) => b.left < 0 || b.right > W + 0.5 || b.bottom > H + 0.5 || b.width < 40 || b.height < 40).map(([id]) => id);
-      const dock = ['frHands', 'frMicMute', 'frMic', 'frSpkMute', 'frCam'].map(id => document.getElementById(id).getBoundingClientRect());
+      const dock = ['frCam', 'frKbd', 'frMic', 'frReplay', 'frEnd'].map(id => document.getElementById(id).getBoundingClientRect());
       const overlap = dock.some((b, i) => i && b.left < dock[i - 1].right - 0.5);
       return { full: Math.round(win.width) === W && Math.round(win.height) === H, scroll: document.documentElement.scrollWidth <= W,
                bad, overlap, winBtns: getComputedStyle(document.querySelector('.fr-winbtns')).display };

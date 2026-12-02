@@ -4891,75 +4891,77 @@ def create_app() -> FastAPI:
       /* Both are hidden until opened, so the dashboard layout is unchanged.   */
       /* ===================================================================== */
       .friend-win {
-        --fr-bg: #0a1022; --fr-bg-2: #0e1630; --fr-surface: rgba(255, 255, 255, 0.045); --fr-surface-2: #141d3a; --fr-hover: rgba(255, 255, 255, 0.08);
-        --fr-line: rgba(148, 163, 214, 0.16); --fr-text: #e9ecf8; --fr-muted: #8f9bbd;
+        --fr-bg: #080d1d; --fr-surface: rgba(255, 255, 255, 0.05); --fr-surface-2: #121a33; --fr-hover: rgba(255, 255, 255, 0.08);
+        --fr-line: rgba(148, 163, 214, 0.14); --fr-text: #eef1fb; --fr-muted: #8b96b8;
         --fr-accent: #8b5cf6; --fr-accent-2: #6366f1; --fr-cyan: #22d3ee; --fr-ok: #34d399; --fr-warn: #fbbf24; --fr-bad: #f87171;
         --fr-user: #4f46e5; --fr-shadow: 0 30px 80px rgba(2, 6, 23, 0.55);
         --fr-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Nastaliq Urdu", Arial, sans-serif;
-        width: min(960px, calc(100vw - 48px)); height: min(760px, calc(100vh - 96px)); top: 72px; left: calc(50% - min(480px, 50vw - 24px));
-        background: radial-gradient(90% 55% at 50% 0%, rgba(99, 102, 241, 0.14), transparent 70%), var(--fr-bg) !important;
-        border: 1px solid var(--fr-line) !important; border-radius: 22px !important; box-shadow: var(--fr-shadow) !important;
+        width: min(880px, calc(100vw - 48px)); height: min(740px, calc(100vh - 96px)); top: 72px; left: calc(50% - min(440px, 50vw - 24px));
+        background: radial-gradient(70% 50% at 50% 38%, rgba(99, 102, 241, 0.13), transparent 70%), var(--fr-bg) !important;
+        border: 1px solid var(--fr-line) !important; border-radius: 26px !important; box-shadow: var(--fr-shadow) !important;
         color: var(--fr-text); font-family: var(--fr-font); overflow: hidden; display: flex; flex-direction: column;
       }
       :root[data-theme="light"] .friend-win {
-        --fr-bg: #f7f8fc; --fr-bg-2: #eef0f8; --fr-surface: rgba(15, 23, 42, 0.04); --fr-surface-2: #ffffff; --fr-hover: rgba(15, 23, 42, 0.07);
-        --fr-line: rgba(15, 23, 42, 0.11); --fr-text: #141a33; --fr-muted: #5d6582;
-        --fr-accent: #7c3aed; --fr-accent-2: #4f46e5; --fr-cyan: #0891b2; --fr-user: #4f46e5; --fr-shadow: 0 30px 70px rgba(15, 23, 42, 0.18);
-        background: radial-gradient(90% 55% at 50% 0%, rgba(99, 102, 241, 0.10), transparent 70%), var(--fr-bg) !important;
+        --fr-bg: #f6f7fc; --fr-surface: rgba(15, 23, 42, 0.045); --fr-surface-2: #ffffff; --fr-hover: rgba(15, 23, 42, 0.07);
+        --fr-line: rgba(15, 23, 42, 0.10); --fr-text: #141a33; --fr-muted: #5d6582;
+        --fr-accent: #7c3aed; --fr-accent-2: #4f46e5; --fr-cyan: #0891b2; --fr-user: #4f46e5; --fr-shadow: 0 30px 70px rgba(15, 23, 42, 0.16);
+        background: radial-gradient(70% 50% at 50% 38%, rgba(99, 102, 241, 0.10), transparent 70%), var(--fr-bg) !important;
       }
       .friend-win button, .friend-win select, .friend-win input, .friend-win textarea { font-family: var(--fr-font); }
       .friend-win :focus-visible { outline: 2px solid var(--fr-cyan); outline-offset: 2px; }
       .friend-win svg { flex: 0 0 auto; }
       .friend-win.fr-max { top: 12px !important; left: 12px !important; right: 12px !important; width: calc(100vw - 24px) !important; height: calc(100vh - 24px) !important; height: calc(100dvh - 24px) !important; }
-      /* header */
-      .fr-head { gap: 8px; cursor: move; padding: 10px 12px 10px 16px !important; border-bottom: 1px solid var(--fr-line); background: transparent !important; min-height: 60px; box-sizing: border-box; }
-      .fr-brand { position: relative; width: 30px; height: 30px; flex: 0 0 auto; border-radius: 50%;
-        background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 14px rgba(139, 92, 246, 0.45); }
-      .fr-brand i { position: absolute; inset: -3px; border-radius: 50%; border: 1px solid rgba(34, 211, 238, 0.45); }
-      .fr-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
-      .fr-title b { font-size: 15px; font-weight: 650; letter-spacing: 0.1px; color: var(--fr-text); white-space: nowrap; }
-      .fr-title small { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--fr-muted); white-space: nowrap; overflow: hidden; }
-      .fr-sub { overflow: hidden; text-overflow: ellipsis; }
-      .fr-online { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
-      .fr-online i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18); }
-      .fr-online[data-on="0"] i { background: var(--fr-bad); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18); }
-      .fr-online[data-on="setup"] i { background: var(--fr-warn); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
-      .fr-online + .fr-sub::before { content: "·"; margin-right: 8px; }
+      /* header: brand, connection dot, one options menu, window buttons */
+      .fr-head { gap: 8px; cursor: move; padding: 12px 12px 6px 18px !important; border: 0 !important; background: transparent !important; min-height: 56px; box-sizing: border-box; }
+      .fr-brand { width: 22px; height: 22px; flex: 0 0 auto; border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 20%, #8b5cf6 55%, #312e81 100%); box-shadow: 0 0 12px rgba(139, 92, 246, 0.5); }
+      .fr-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+      .fr-title b { font-size: 15px; font-weight: 650; letter-spacing: 1.2px; color: var(--fr-text); }
+      .fr-online { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fr-muted); white-space: nowrap; }
+      .fr-online i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16); }
+      .fr-online[data-on="0"] i { background: var(--fr-bad); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16); }
+      .fr-online[data-on="setup"] i { background: var(--fr-warn); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16); }
+      .fr-sub[hidden] { display: none; }
       .cam-open #saraCloudNote { display: none !important; }
-      .fr-mode { position: relative; flex: 0 0 auto; }
-      .fr-mode-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--fr-line);
-        background: var(--fr-surface); color: var(--fr-text); font-size: 13px; font-weight: 550; cursor: pointer; }
-      .fr-mode-btn:hover { background: var(--fr-hover); }
-      .fr-mode-btn svg { width: 17px; height: 17px; }
-      .fr-mode-btn .fr-caret { width: 14px; height: 14px; color: var(--fr-muted); }
-      .fr-mode-ic { display: inline-grid; color: var(--fr-cyan); }
-      .friend-win[data-mode="voice"] .fr-ic-text, .friend-win[data-mode="text"] .fr-ic-voice { display: none; }
-      .fr-mode-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 8; width: 230px; padding: 6px; border-radius: 14px; border: 1px solid var(--fr-line);
-        background: var(--fr-surface-2); box-shadow: 0 18px 40px rgba(2, 6, 23, 0.4); }
-      .fr-mode-menu[hidden] { display: none; }
-      .fr-mode-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--fr-text); text-align: left; cursor: pointer; }
-      .fr-mode-menu button:hover, .fr-mode-menu button:focus-visible { background: var(--fr-hover); }
-      .fr-mode-menu button[aria-checked="true"] { background: rgba(99, 102, 241, 0.16); }
-      .fr-mode-menu svg { width: 18px; height: 18px; color: var(--fr-cyan); }
-      .fr-mode-menu span { display: flex; flex-direction: column; line-height: 1.3; }
-      .fr-mode-menu b { font-size: 13.5px; font-weight: 600; } .fr-mode-menu small { font-size: 11.5px; color: var(--fr-muted); }
-      .friend-win .fr-lang { width: auto !important; flex: 0 0 auto; max-width: 104px; }
-      .fr-lang { height: 36px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; font-size: 13px; }
+      .fr-ibtn { display: inline-grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 12px; border: 0;
+        background: transparent; color: var(--fr-muted); cursor: pointer; flex: 0 0 auto; }
+      .fr-ibtn:hover { background: var(--fr-hover); color: var(--fr-text); }
+      .fr-ibtn svg { width: 19px; height: 19px; }
+      .fr-ibtn[aria-expanded="true"] { background: var(--fr-hover); color: var(--fr-text); }
+      .fr-winbtns { display: inline-flex; gap: 0; }
+      .fr-wb { width: 34px; }
+      .friend-win .tw-x { margin-left: 0; font-size: inherit; padding: 0; }
+      .friend-win .tw-x:hover { color: var(--fr-bad); }
+      .fr-back { display: none; }
+      /* options menu */
+      .fr-more-wrap { position: relative; flex: 0 0 auto; }
+      .fr-more { position: absolute; top: calc(100% + 8px); right: 0; z-index: 8; width: 288px; max-height: min(70vh, 560px); overflow-y: auto; padding: 8px; box-sizing: border-box;
+        border-radius: 18px; border: 1px solid var(--fr-line); background: var(--fr-surface-2); box-shadow: 0 22px 50px rgba(2, 6, 23, 0.45); }
+      .fr-more[hidden] { display: none; }
+      .fr-more hr { border: 0; border-top: 1px solid var(--fr-line); margin: 6px 4px; }
+      .fr-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 6px; border-radius: 12px; background: var(--fr-surface); }
+      .fr-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border: 0; border-radius: 9px; background: transparent; color: var(--fr-muted); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+      .fr-seg button svg { width: 17px; height: 17px; }
+      .fr-seg button[aria-checked="true"] { background: var(--fr-surface-2); color: var(--fr-text); box-shadow: 0 1px 4px rgba(2, 6, 23, 0.25); }
+      .fr-mi { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 12px; background: transparent; color: var(--fr-text); text-align: left; cursor: pointer; box-sizing: border-box; }
+      .fr-mi:hover { background: var(--fr-hover); }
+      .fr-mi > svg { width: 19px; height: 19px; color: var(--fr-muted); }
+      .fr-mi > span { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
+      .fr-mi b { font-size: 13.5px; font-weight: 600; } .fr-mi small { font-size: 11.5px; color: var(--fr-muted); }
+      .fr-switch { position: relative; width: 36px; height: 21px; flex: 0 0 auto; border-radius: 11px; background: var(--fr-line); transition: background .2s; }
+      .fr-switch::after { content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+      .fr-sw[aria-pressed="true"] .fr-switch { background: var(--fr-accent-2); }
+      .fr-sw[aria-pressed="true"] .fr-switch::after { transform: translateX(15px); }
+      #frSpkMute[aria-pressed="true"] .fr-switch, #frMicMute[aria-pressed="true"] .fr-switch { background: var(--fr-bad); }
+      .fr-mi-lang { cursor: default; }
+      .friend-win .fr-lang { width: auto !important; flex: 0 0 auto; max-width: 112px; }
+      .fr-lang { height: 34px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; font-size: 13px; }
       .fr-lang option { background: var(--fr-surface-2); color: var(--fr-text); }
-      .fr-ibtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--fr-line);
-        background: var(--fr-surface); color: var(--fr-text); cursor: pointer; flex: 0 0 auto; font-size: 20px; line-height: 1; }
-      .fr-ibtn:hover { background: var(--fr-hover); }
-      .fr-ibtn svg { width: 18px; height: 18px; }
-      .fr-ibtn:disabled { opacity: 0.4; cursor: default; }
-      .fr-winbtns { display: inline-flex; gap: 2px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--fr-line); }
-      .fr-wb { border-color: transparent; background: transparent; color: var(--fr-muted); width: 32px; }
-      .fr-wb:hover { color: var(--fr-text); }
-      .friend-win .tw-x { color: var(--fr-muted); background: transparent; border: 0; width: 32px; height: 36px; }
-      .friend-win .tw-x:hover { color: var(--fr-bad); background: var(--fr-hover); }
-      .fr-back { display: none; border: 0; background: none; }
-      /* minimized: a small floating pill; Friend keeps the audio (voice continues) */
+      .fr-count { min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: var(--fr-accent-2); color: #fff; font-size: 11px; line-height: 20px; text-align: center; }
+      .fr-count[hidden] { display: none; }
+      /* minimized pill: Friend keeps the audio */
       .fr-mini { display: none; }
-      .friend-win.fr-minimized { top: auto !important; left: auto !important; right: 20px !important; bottom: 20px !important; width: 260px !important; height: auto !important; border-radius: 999px !important; }
+      .friend-win.fr-minimized { top: auto !important; left: auto !important; right: 20px !important; bottom: 20px !important; width: 240px !important; height: auto !important; border-radius: 999px !important; }
       .friend-win.fr-minimized > :not(.fr-mini) { display: none !important; }
       .friend-win.fr-minimized .fr-mini { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px 8px 8px; border: 0; background: transparent; color: var(--fr-text); cursor: pointer; text-align: left; }
       .fr-mini svg { width: 18px; height: 18px; color: var(--fr-muted); margin-left: auto; }
@@ -4967,151 +4969,147 @@ def create_app() -> FastAPI:
       .friend-win[data-state="listening"] .fr-mini-orb { box-shadow: 0 0 18px rgba(34, 211, 238, 0.7); animation-duration: 1.2s; }
       .friend-win[data-state="speaking"] .fr-mini-orb { animation-duration: .9s; }
       .fr-mini-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-      .fr-mini-text b { font-size: 13.5px; } .fr-mini-text small { font-size: 12px; color: var(--fr-muted); }
+      .fr-mini-text b { font-size: 13.5px; letter-spacing: 1px; } .fr-mini-text small { font-size: 12px; color: var(--fr-muted); }
       /* body */
       .fr-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-      .fr-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px 20px 8px; text-align: center; }
-      .fr-orb { --s: clamp(150px, 30vh, 232px); --lvl: 0; position: relative; flex: 0 0 auto; width: var(--s); height: var(--s); border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer;
-        transform: scale(calc(1 + var(--lvl) * 0.06)); transition: transform .12s ease-out; }
-      .fr-halo { position: absolute; inset: -18%; border-radius: 50%; pointer-events: none;
-        background: radial-gradient(circle, rgba(139, 92, 246, 0.30) 0%, rgba(99, 102, 241, 0.12) 42%, transparent 68%); opacity: calc(0.65 + var(--lvl) * 0.5); transition: opacity .2s; }
-      .fr-ring { position: absolute; border-radius: 50%; pointer-events: none; }
-      .fr-ring.r1 { inset: 0; border: 1.5px solid transparent; border-top-color: rgba(34, 211, 238, 0.85); border-right-color: rgba(139, 92, 246, 0.35); animation: frSpin 8s linear infinite; }
-      .fr-ring.r2 { inset: 7%; border: 1px solid rgba(165, 180, 252, 0.35); animation: frPing 3.6s ease-out infinite; }
-      .fr-core { position: absolute; inset: 13%; border-radius: 50%; overflow: hidden;
-        background: radial-gradient(circle at 34% 28%, #eef2ff 0%, #c7d2fe 10%, #a78bfa 30%, #6d28d9 58%, #1e1b4b 100%);
-        box-shadow: 0 0 40px rgba(139, 92, 246, 0.45), inset 0 -14px 30px rgba(2, 6, 23, 0.55); animation: frBreath 5s ease-in-out infinite; transition: filter .4s; }
-      .fr-core-glow { position: absolute; inset: -30%; background: conic-gradient(from 0deg, transparent 0deg, rgba(34, 211, 238, 0.35) 60deg, transparent 140deg, rgba(167, 139, 250, 0.35) 220deg, transparent 300deg);
-        animation: frSpin 9s linear infinite; mix-blend-mode: screen; opacity: .7; }
-      .fr-wave { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-      .fr-wave i { width: 4px; height: 22%; border-radius: 3px; background: rgba(255, 255, 255, 0.9); animation: frWave .9s ease-in-out infinite; }
-      .fr-wave i:nth-child(2) { animation-delay: -.15s; } .fr-wave i:nth-child(3) { animation-delay: -.3s; } .fr-wave i:nth-child(4) { animation-delay: -.45s; } .fr-wave i:nth-child(5) { animation-delay: -.6s; }
-      .fr-orb[data-state="listening"] .fr-ring.r2 { animation-duration: 1.2s; border-color: rgba(34, 211, 238, 0.7); }
-      .fr-orb[data-state="listening"] .fr-core { filter: hue-rotate(-55deg) saturate(1.15); }
-      .fr-orb[data-state="listening"] .fr-halo { background: radial-gradient(circle, rgba(34, 211, 238, 0.28) 0%, rgba(34, 211, 238, 0.08) 45%, transparent 68%); }
-      .fr-orb[data-state="thinking"] .fr-ring.r1 { animation-duration: 1.1s; }
-      .fr-orb[data-state="thinking"] .fr-core-glow { animation-duration: 1.6s; opacity: 1; }
-      .fr-orb[data-state="speaking"] .fr-core { animation-duration: 1.4s; }
-      .fr-orb[data-muted="1"] .fr-core { filter: grayscale(.85) brightness(.75); }
-      .fr-orb[data-muted="1"] .fr-ring, .fr-orb[data-muted="1"] .fr-core-glow { animation-play-state: paused; opacity: .35; }
+      .fr-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 8px 24px; text-align: center; }
+      /* the fluid orb */
+      .fr-orb { --s: clamp(170px, 34vh, 260px); --lvl: 0; position: relative; flex: 0 0 auto; width: var(--s); height: var(--s); border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer;
+        transform: scale(calc(1 + var(--lvl) * 0.09)); transition: transform .1s ease-out; -webkit-tap-highlight-color: transparent; }
+      .fr-halo { position: absolute; inset: -22%; border-radius: 50%; pointer-events: none;
+        background: radial-gradient(circle, rgba(139, 92, 246, 0.32) 0%, rgba(99, 102, 241, 0.12) 40%, transparent 68%); opacity: calc(0.6 + var(--lvl) * 0.8); transition: opacity .2s; }
+      .fr-ring { position: absolute; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .3s; }
+      .fr-ring.r1 { inset: -4%; border: 1.5px solid transparent; border-top-color: rgba(34, 211, 238, 0.85); border-right-color: rgba(139, 92, 246, 0.35); animation: frSpin 1.2s linear infinite; }
+      .fr-ring.r2 { inset: 0; border: 1.5px solid rgba(34, 211, 238, 0.55); animation: frPing 1.4s ease-out infinite; }
+      .fr-orb[data-state="thinking"] .fr-ring.r1, .fr-orb[data-state="listening"] .fr-ring.r2 { opacity: 1; }
+      .fr-core { position: absolute; inset: 6%; border-radius: 50%; overflow: hidden; isolation: isolate;
+        background: radial-gradient(circle at 50% 55%, #4c1d95 0%, #1e1b4b 75%);
+        box-shadow: 0 0 60px rgba(139, 92, 246, 0.40), inset 0 -18px 40px rgba(2, 6, 23, 0.55), inset 0 10px 30px rgba(224, 231, 255, 0.18);
+        animation: frBreath 6s ease-in-out infinite; transition: filter .5s; }
+      .fr-blob { position: absolute; border-radius: 50%; filter: blur(18px); mix-blend-mode: screen; opacity: .9; }
+      .fr-blob.b1 { width: 75%; height: 75%; left: -8%; top: -6%; background: radial-gradient(circle, #a78bfa 0%, rgba(167, 139, 250, 0) 70%); animation: frDrift1 9s ease-in-out infinite; }
+      .fr-blob.b2 { width: 70%; height: 70%; right: -12%; bottom: -10%; background: radial-gradient(circle, #6366f1 0%, rgba(99, 102, 241, 0) 70%); animation: frDrift2 11s ease-in-out infinite; }
+      .fr-blob.b3 { width: 55%; height: 55%; left: 26%; top: 30%; background: radial-gradient(circle, #22d3ee 0%, rgba(34, 211, 238, 0) 70%); opacity: .55; animation: frDrift3 7s ease-in-out infinite; }
+      .fr-core-glow { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 32%); }
+      .fr-wave { display: none; }
+      .fr-orb[data-state="listening"] .fr-core { filter: hue-rotate(-50deg) saturate(1.2); }
+      .fr-orb[data-state="listening"] .fr-halo { background: radial-gradient(circle, rgba(34, 211, 238, 0.30) 0%, rgba(34, 211, 238, 0.08) 45%, transparent 68%); }
+      .fr-orb[data-state="thinking"] .fr-blob { animation-duration: 2.2s, 2.2s; }
+      .fr-orb[data-state="thinking"] .fr-core { filter: saturate(1.25) brightness(1.08); }
+      .fr-orb[data-state="speaking"] .fr-blob { animation-duration: 3s; }
+      .fr-orb[data-muted="1"] .fr-core { filter: grayscale(.85) brightness(.7); }
+      .fr-orb[data-muted="1"] .fr-blob { animation-play-state: paused; }
       @keyframes frSpin { to { transform: rotate(360deg); } }
-      @keyframes frPing { 0% { transform: scale(.94); opacity: .9; } 100% { transform: scale(1.28); opacity: 0; } }
-      @keyframes frBreath { 50% { transform: scale(1.04); } }
+      @keyframes frPing { 0% { transform: scale(.98); opacity: .9; } 100% { transform: scale(1.22); opacity: 0; } }
+      @keyframes frBreath { 50% { transform: scale(1.035); } }
+      @keyframes frDrift1 { 0%, 100% { transform: translate(0, 0) scale(1); } 33% { transform: translate(18%, 10%) scale(1.1); } 66% { transform: translate(6%, 22%) scale(.92); } }
+      @keyframes frDrift2 { 0%, 100% { transform: translate(0, 0) scale(1); } 40% { transform: translate(-20%, -14%) scale(1.12); } 70% { transform: translate(-8%, 6%) scale(.95); } }
+      @keyframes frDrift3 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-22%, -18%) scale(1.2); } }
       @keyframes frWave { 0%, 100% { transform: scaleY(.45); } 50% { transform: scaleY(1.3); } }
-      .fr-viz { display: flex; align-items: center; justify-content: center; gap: 3px; height: 34px; width: min(300px, 80%); }
-      .fr-viz i { flex: 1 1 0; max-width: 5px; min-height: 3px; height: 3px; border-radius: 3px; background: linear-gradient(180deg, var(--fr-cyan), var(--fr-accent)); opacity: .35; transition: height .09s linear, opacity .3s; }
-      .friend-win[data-state="listening"] .fr-viz i, .friend-win[data-state="speaking"] .fr-viz i { opacity: .95; }
-      .fr-state { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
-      .fr-state b { font-size: 17px; font-weight: 650; color: var(--fr-text); letter-spacing: .1px; }
-      .fr-state small { font-size: 13px; color: var(--fr-muted); }
-      .fr-caption { width: min(620px, 100%); max-height: 7.2em; overflow-y: auto; padding: 0 6px; }
-      .fr-caption[hidden] { display: none; }
-      .fr-cap-who { display: block; font-size: 11px; font-weight: 650; letter-spacing: .9px; text-transform: uppercase; color: var(--fr-cyan); margin-bottom: 4px; }
-      .fr-caption p { margin: 0; font-size: 16.5px; line-height: 1.55; color: var(--fr-text); overflow-wrap: anywhere; }
-      .fr-caption p .fr-dim { color: var(--fr-muted); opacity: .0; }
-      .fr-caption[data-who="user"] p { color: var(--fr-muted); font-style: italic; }
+      .fr-viz { display: flex; align-items: center; justify-content: center; gap: 3px; height: 28px; width: min(220px, 70%); opacity: 0; transition: opacity .3s; }
+      .fr-viz i { flex: 1 1 0; max-width: 4px; min-height: 3px; height: 3px; border-radius: 3px; background: linear-gradient(180deg, var(--fr-cyan), var(--fr-accent)); transition: height .08s linear; }
+      .friend-win[data-state="listening"] .fr-viz, .friend-win[data-state="speaking"] .fr-viz { opacity: .95; }
+      .fr-state { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+      .fr-state b { font-size: 19px; font-weight: 600; color: var(--fr-text); letter-spacing: .1px; }
+      .fr-state small { font-size: 13.5px; color: var(--fr-muted); }
+      .fr-caption { width: min(560px, 100%); max-height: 5.2em; overflow-y: auto; scrollbar-width: none; }
+      .fr-caption::-webkit-scrollbar { display: none; }
+      .fr-caption[hidden], .friend-win.fr-nocap .fr-caption { display: none; }
+      .fr-cap-who { display: none; }
+      .fr-caption p { margin: 0; font-size: 17px; line-height: 1.55; color: var(--fr-text); overflow-wrap: anywhere; }
+      .fr-caption[data-who="user"] p { color: var(--fr-muted); }
       .fr-caption p[dir="rtl"] { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", var(--fr-font); line-height: 2; }
       .fr-cap-acts { justify-content: center; margin-top: 0; }
       .fr-cap-acts[hidden], .friend-win.fr-hist .fr-cap-acts { display: none; }
-      .fr-transport { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-      .fr-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-line);
-        background: var(--fr-surface); color: var(--fr-text); font-size: 12.5px; font-weight: 550; cursor: pointer; }
-      .fr-chip:hover:not(:disabled) { background: var(--fr-hover); }
-      .fr-chip svg { width: 15px; height: 15px; }
-      .fr-chip:disabled { opacity: .45; cursor: default; }
-      .fr-chip[hidden] { display: none; }
-      .fr-chip.fr-stop { border-color: rgba(248, 113, 113, 0.45); color: var(--fr-bad); }
-      .fr-chip[aria-expanded="true"] { border-color: var(--fr-accent-2); background: rgba(99, 102, 241, 0.16); }
-      .fr-count { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--fr-accent-2); color: #fff; font-size: 11px; line-height: 18px; }
-      .fr-count[hidden] { display: none; }
       /* conversation */
-      .fr-msgs { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 20px 12px; display: flex; flex-direction: column; gap: 10px; }
-      .fr-empty { margin: auto 0; text-align: center; color: var(--fr-muted); font-size: 14px; padding: 8px; max-width: 520px; align-self: center; }
-      .fr-empty-orb { display: block; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 26px rgba(139, 92, 246, 0.45); }
+      .fr-msgs { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 12px 22px; display: flex; flex-direction: column; gap: 10px; }
+      .fr-empty { margin: auto 0; text-align: center; color: var(--fr-muted); font-size: 14px; padding: 8px; max-width: 480px; align-self: center; }
+      .fr-empty-orb { display: block; width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 26px rgba(139, 92, 246, 0.45); }
       .fr-empty b { color: var(--fr-text); }
       .fr-empty[hidden] { display: none; }
       .fr-small { font-size: 12px; color: var(--fr-muted); margin: 4px 0; }
-      .fr-msg { max-width: min(78%, 640px); display: flex; flex-direction: column; }
+      .fr-msg { max-width: min(78%, 620px); display: flex; flex-direction: column; }
       .fr-msg.user { align-self: flex-end; align-items: flex-end; }
       .fr-msg.sara { align-self: flex-start; align-items: flex-start; }
-      .fr-bubble { padding: 10px 14px; border-radius: 18px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; transition: opacity .25s; }
+      .fr-bubble { padding: 10px 14px; border-radius: 20px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; transition: opacity .25s; }
       .fr-msg.user .fr-bubble { background: var(--fr-user); color: #fff; border-bottom-right-radius: 6px; }
-      .fr-msg.sara .fr-bubble { background: var(--fr-surface-2); border: 1px solid var(--fr-line); color: var(--fr-text); border-bottom-left-radius: 6px; white-space: normal; }
+      .fr-msg.sara .fr-bubble { background: var(--fr-surface); color: var(--fr-text); border-bottom-left-radius: 6px; white-space: normal; }
       .fr-msg.sara.fr-wait .fr-bubble { opacity: .35; }
-      .fr-msg.err .fr-bubble { border-color: rgba(248, 113, 113, 0.5); }
+      .fr-msg.err .fr-bubble { box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.45); }
       .fr-bubble p { margin: 0 0 6px; } .fr-bubble p:last-child { margin: 0; }
       .fr-bubble[dir="rtl"], .fr-bubble.rtl { text-align: right; font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", var(--fr-font); line-height: 2; font-size: 16px; }
-      .fr-meta { font-size: 11px; color: var(--fr-muted); margin: 3px 6px 0; }
+      .fr-meta { font-size: 11px; color: var(--fr-muted); margin: 3px 8px 0; }
       .fr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-      .fr-actions button, .fr-actions a { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-accent-2); background: transparent; color: var(--fr-text); font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+      .fr-actions button, .fr-actions a { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
       .fr-typing { display: inline-flex; gap: 5px; padding: 3px 0; }
       .fr-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-muted); animation: frDot 1.2s ease-in-out infinite; }
       .fr-typing i:nth-child(2) { animation-delay: .15s; } .fr-typing i:nth-child(3) { animation-delay: .3s; }
       @keyframes frDot { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
-      .fr-quick { flex: 0 0 auto; display: flex; gap: 8px; padding: 6px 20px; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
+      .fr-quick { flex: 0 0 auto; display: flex; gap: 8px; padding: 4px 22px 6px; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
       .fr-quick::-webkit-scrollbar { display: none; }
-      .fr-quick button { flex: 0 0 auto; min-height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; white-space: nowrap; }
+      .fr-quick button { flex: 0 0 auto; min-height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; white-space: nowrap; }
       .fr-quick button:hover { background: var(--fr-hover); }
-      .fr-confirm { margin: 4px 20px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--fr-accent-2); background: var(--fr-surface-2); }
+      .fr-confirm { margin: 4px 22px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--fr-accent-2); background: var(--fr-surface-2); }
       .fr-confirm[hidden] { display: none; }
       .fr-confirm p { margin: 0 0 8px; font-size: 14px; }
       .fr-confirm div { display: flex; gap: 8px; }
-      .fr-confirm button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
-      .fr-confirm .fr-yes { background: var(--fr-accent-2); border-color: var(--fr-accent-2); color: #fff; }
+      .fr-confirm button { min-height: 40px; padding: 0 16px; border-radius: 12px; border: 0; background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
+      .fr-confirm .fr-yes { background: var(--fr-accent-2); color: #fff; }
       /* voice dock */
-      .fr-ctrls { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px 6px; }
-      .fr-cbtn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 64px; min-height: 58px; padding: 4px 0; border: 0; border-radius: 14px; background: transparent; color: var(--fr-text); font-size: 11.5px; cursor: pointer; }
-      .fr-cbtn svg { box-sizing: content-box; width: 20px; height: 20px; padding: 11px; border-radius: 50%; background: var(--fr-surface); border: 1px solid var(--fr-line); transition: background .2s, border-color .2s, color .2s; }
-      .fr-cbtn:hover svg { background: var(--fr-hover); }
-      .fr-cbtn span { color: var(--fr-muted); white-space: nowrap; }
-      .fr-cbtn .fr-slash { display: none; }
-      .fr-cbtn[aria-pressed="true"] .fr-slash { display: inline; }
-      #frMicMute[aria-pressed="true"] svg, #frSpkMute[aria-pressed="true"] svg { color: var(--fr-bad); border-color: rgba(248, 113, 113, 0.5); background: rgba(248, 113, 113, 0.1); }
-      #frSpkMute[aria-pressed="true"] .fr-spk-on { display: none; }
-      #frHands[aria-pressed="true"] svg { color: #fff; background: var(--fr-accent-2); border-color: var(--fr-accent-2); }
-      .fr-mic { flex: 0 0 auto; width: 76px; height: 76px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; touch-action: none; margin: 0 4px;
-        background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #fff; box-shadow: 0 10px 30px rgba(99, 102, 241, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25); transition: transform .15s; }
+      .fr-ctrls { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 18px; padding: 12px 16px 22px; }
+      .fr-cbtn { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--fr-surface); color: var(--fr-text); cursor: pointer; transition: background .2s, transform .15s; }
+      .fr-cbtn:hover:not(:disabled) { background: var(--fr-hover); }
+      .fr-cbtn:disabled { opacity: .35; cursor: default; }
+      .fr-cbtn[hidden] { display: none; }
+      .fr-cbtn svg { width: 21px; height: 21px; }
+      .fr-slot { display: grid; width: 52px; height: 52px; }
+      .fr-slot > * { grid-area: 1 / 1; }
+      .fr-stop { color: var(--fr-text); background: var(--fr-hover); }
+      .fr-end { color: var(--fr-bad); background: rgba(248, 113, 113, 0.12); }
+      .fr-end:hover { background: rgba(248, 113, 113, 0.2) !important; }
+      .fr-mic { flex: 0 0 auto; width: 80px; height: 80px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; touch-action: none; margin: 0 4px;
+        background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #fff; box-shadow: 0 12px 34px rgba(99, 102, 241, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25); transition: transform .15s; -webkit-tap-highlight-color: transparent; }
       .fr-mic:hover { transform: translateY(-1px); }
+      .fr-mic:active { transform: scale(.96); }
       .fr-mic svg { width: 30px; height: 30px; }
       .fr-mic[aria-pressed="true"] { animation: frMicPulse 1.2s ease-out infinite; background: linear-gradient(145deg, #0891b2, #22d3ee); }
-      @keyframes frMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); } 100% { box-shadow: 0 0 0 20px rgba(34, 211, 238, 0); } }
-      /* input bar */
-      .fr-bar { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; margin: 6px 20px 16px; padding: 6px; border: 1px solid var(--fr-line); border-radius: 26px; background: var(--fr-surface); }
-      .fr-bar:focus-within { border-color: rgba(99, 102, 241, 0.6); }
-      .fr-bar textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 120px; resize: none; box-sizing: border-box; padding: 10px 10px 10px 12px; border: 0; background: transparent; color: var(--fr-text); font-size: 15px; line-height: 1.35; outline: none; }
+      @keyframes frMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); } 100% { box-shadow: 0 0 0 22px rgba(34, 211, 238, 0); } }
+      /* text input bar (Text mode) */
+      .fr-bar { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 6px; margin: 6px 22px 18px; padding: 6px; border-radius: 26px; background: var(--fr-surface); }
+      .fr-bar:focus-within { box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.6); }
       .friend-win .fr-bar textarea, .friend-win .fr-bar textarea:focus { border: 0 !important; box-shadow: none !important; outline: none !important; background: transparent !important; }
+      .fr-bar textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 120px; resize: none; box-sizing: border-box; padding: 10px 6px; color: var(--fr-text); font-size: 15px; line-height: 1.35; }
       .fr-bar textarea::placeholder { color: var(--fr-muted); }
-      /* The dashboard's cloud notice would cover Friend's controls while it is open. */
       body:has(#friendWin:not([hidden]):not(.fr-minimized)) #saraCloudNote { display: none !important; }
       .fr-send, .fr-tmic { flex: 0 0 40px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; }
       .fr-send { background: var(--fr-accent-2); color: #fff; }
       .fr-tmic { background: transparent; color: var(--fr-muted); }
       .fr-tmic:hover { color: var(--fr-text); background: var(--fr-hover); }
       .fr-tmic[aria-pressed="true"] { color: var(--fr-cyan); }
+      .fr-tovoice { color: var(--fr-cyan); }
       .fr-send svg, .fr-tmic svg { width: 19px; height: 19px; }
-      /* VOICE mode: orb first; transcript collapsed until "Conversation" is opened; slim type-instead bar */
-      .friend-win[data-mode="voice"] .fr-msgs { display: none; }
-      .friend-win[data-mode="voice"] .fr-tmic { display: none; }
-      .friend-win[data-mode="voice"] .fr-bar { margin: 4px auto 14px; width: min(520px, calc(100% - 40px)); box-sizing: border-box; border-radius: 22px; padding: 3px 4px; background: transparent; }
-      .friend-win[data-mode="voice"] .fr-bar textarea { min-height: 36px; padding: 8px 10px 8px 12px; font-size: 14px; }
-      .friend-win[data-mode="voice"] .fr-send { width: 36px; height: 36px; flex-basis: 36px; }
-      .friend-win[data-mode="voice"].fr-hist .fr-stage { flex: 0 0 auto; padding-top: 10px; gap: 6px; }
-      .friend-win[data-mode="voice"].fr-hist .fr-orb { --s: clamp(84px, 14vh, 120px); }
+      /* VOICE mode: orb, status, caption, dock; transcript only on request */
+      .friend-win[data-mode="voice"] .fr-msgs, .friend-win[data-mode="voice"] .fr-bar { display: none; }
+      .friend-win[data-mode="voice"]:not(.fr-hist) .fr-quick { display: none; }
+      .friend-win[data-mode="voice"].fr-hist .fr-stage { flex: 0 0 auto; padding-top: 4px; gap: 6px; }
+      .friend-win[data-mode="voice"].fr-hist .fr-orb { --s: clamp(76px, 12vh, 108px); }
       .friend-win[data-mode="voice"].fr-hist .fr-viz, .friend-win[data-mode="voice"].fr-hist .fr-caption { display: none; }
-      .friend-win[data-mode="voice"].fr-hist .fr-msgs { display: flex; border-top: 1px solid var(--fr-line); }
-      .friend-win[data-mode="voice"] .fr-quick { padding-top: 0; }
-      .friend-win[data-mode="voice"]:not(.fr-fresh):not(.fr-hist) .fr-quick { display: none; }
-      /* TEXT mode: classic messaging */
+      .friend-win[data-mode="voice"].fr-hist .fr-msgs { display: flex; }
+      /* TEXT mode: messaging */
       .friend-win[data-mode="text"] .fr-stage, .friend-win[data-mode="text"] .fr-ctrls { display: none; }
+      .friend-win[data-mode="text"]:not(.fr-fresh) .fr-quick { padding-top: 0; }
       /* settings */
       .fr-settings { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; background: var(--fr-bg); }
       .fr-settings[hidden] { display: none; }
       .fr-set-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--fr-line); }
+      .fr-set-head .fr-ibtn { font-size: 22px; }
       .fr-set-body { flex: 1; overflow-y: auto; padding: 8px 20px 24px; max-width: 640px; width: 100%; box-sizing: border-box; align-self: center; }
       .fr-set-body h4 { margin: 18px 0 8px; font-size: 11.5px; letter-spacing: .9px; text-transform: uppercase; color: var(--fr-muted); }
       .fr-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
       .fr-row select { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface-2); color: var(--fr-text); padding: 0 8px; }
       .fr-row input[type=range] { flex: 1; accent-color: var(--fr-accent); }
+      .fr-vcheck { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+      .fr-vcheck button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 0; background: var(--fr-accent-2); color: #fff; cursor: pointer; font-weight: 600; }
       .fr-mem-modes { display: grid; gap: 6px; font-size: 14px; }
       .fr-mem-modes label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
       .fr-mem-modes input { width: 18px !important; height: 18px !important; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; accent-color: var(--fr-accent); }
@@ -5199,39 +5197,34 @@ def create_app() -> FastAPI:
           border-radius: 0 !important; border: 0 !important; transform: none !important; animation: none;
           padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box;
         }
-        .friend-win.fr-minimized { inset: auto 12px calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px) auto !important; width: min(260px, calc(100vw - 24px)) !important; height: auto !important; border-radius: 999px !important; border: 1px solid var(--fr-line) !important; padding: 0 !important; }
-        .friend-win .fr-head { min-height: 58px; gap: 6px; padding: max(6px, env(safe-area-inset-top)) 8px 6px 4px !important; cursor: default; }
+        .friend-win.fr-minimized { inset: auto 12px calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px) auto !important; width: min(240px, calc(100vw - 24px)) !important; height: auto !important; border-radius: 999px !important; border: 1px solid var(--fr-line) !important; padding: 0 !important; }
+        .friend-win .fr-head { min-height: 56px; gap: 4px; padding: max(6px, env(safe-area-inset-top)) 8px 4px 4px !important; cursor: default; }
         .friend-win .fr-back { display: inline-grid; }
         .friend-win .fr-brand, .friend-win .fr-winbtns { display: none; }
-        .friend-win .fr-ibtn, .friend-win .fr-lang, .friend-win .fr-mode-btn { min-width: 44px; height: 44px; }
-        .friend-win .fr-lang { max-width: 82px; padding: 0 4px; }
-        .friend-win .fr-sub { display: none; }
-        .friend-win .fr-orb { --s: clamp(140px, 34vh, 210px); }
-        .friend-win .fr-stage { padding: 10px 16px 4px; }
-        .friend-win .fr-ctrls { gap: 4px; padding: 8px 8px 4px; }
-        .friend-win .fr-cbtn { width: 58px; }
-        .friend-win .fr-mic { width: 72px; height: 72px; }
-        .friend-win .fr-bar { margin: 4px 12px 10px; }
-        .friend-win[data-mode="voice"] .fr-bar { width: calc(100% - 24px); margin: 2px 12px 10px; }
+        .friend-win .fr-ibtn { width: 44px; height: 44px; }
+        .friend-win .fr-more { position: fixed; top: calc(max(6px, env(safe-area-inset-top)) + 52px); right: max(8px, env(safe-area-inset-right)); width: min(300px, calc(100vw - 16px)); }
+        .friend-win .fr-mi { min-height: 52px; }
+        .friend-win .fr-orb { --s: clamp(160px, 36vh, 240px); }
+        .friend-win .fr-stage { padding: 4px 18px; }
+        .friend-win .fr-caption p { font-size: 16.5px; }
+        .friend-win .fr-ctrls { gap: 12px; padding: 10px 10px max(18px, calc(env(safe-area-inset-bottom) + 8px)); }
+        .friend-win .fr-cbtn, .friend-win .fr-slot { width: 52px; height: 52px; }
+        .friend-win .fr-mic { width: 76px; height: 76px; }
+        .friend-win .fr-bar { margin: 4px 10px max(10px, env(safe-area-inset-bottom)); }
         .friend-win .fr-bar textarea { font-size: 16px !important; }
-        .friend-win .fr-send, .friend-win[data-mode="voice"] .fr-send, .friend-win .fr-tmic { width: 44px; height: 44px; flex-basis: 44px; }
+        .friend-win .fr-send, .friend-win .fr-tmic { width: 44px; height: 44px; flex-basis: 44px; }
         .friend-win .fr-msgs { padding: 12px 12px 10px; }
         .friend-win .fr-msg { max-width: 88%; }
-        .friend-win .fr-quick { padding: 6px 12px; justify-content: flex-start; }
-        .friend-win .fr-quick button, .friend-win .fr-chip { min-height: 40px; }
-        .friend-win .fr-mode-menu { right: -44px; }
+        .friend-win .fr-quick { padding: 4px 12px 6px; justify-content: flex-start; }
+        .friend-win .fr-quick button { min-height: 40px; }
         .cam-ws, .cam-ws.max { inset: 0; top: 0; left: 0; transform: none; width: 100vw; height: 100vh; height: var(--m-vvh, 100dvh); border-radius: 0; border: 0; }
         .cam-ws .cw-head { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
         .cw-pip { right: 12px; bottom: calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px); width: 150px; }
       }
-      @media (max-width: 420px) {
-        .friend-win .fr-mode-label, .friend-win .fr-mode-btn .fr-caret { display: none; }
-        .friend-win .fr-mode-btn { padding: 0; justify-content: center; width: 44px; }
-      }
       @media (max-width: 374px) {
-        .friend-win .fr-cbtn { width: 50px; } .friend-win .fr-cbtn span { display: none; }
-        .friend-win .fr-mic { width: 66px; height: 66px; }
-        .friend-win .fr-lang { max-width: 70px; }
+        .friend-win .fr-ctrls { gap: 8px; }
+        .friend-win .fr-cbtn, .friend-win .fr-slot { width: 48px; height: 48px; }
+        .friend-win .fr-mic { width: 70px; height: 70px; }
       }
       @media (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
         .cam-ws { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -5242,12 +5235,12 @@ def create_app() -> FastAPI:
         .cam-ws .cw-foot { grid-column: 2; grid-row: 3; flex-direction: column; padding: 4px 8px; }
         .friend-win[data-mode="voice"] .fr-stage { flex-direction: row; flex-wrap: wrap; gap: 8px 14px; padding: 6px 12px; }
         .friend-win .fr-orb { --s: 84px; }
-        .friend-win .fr-viz, .friend-win .fr-cbtn span { display: none; }
-        .friend-win .fr-cbtn { min-height: 46px; width: 48px; }
+        .friend-win .fr-viz { display: none; }
+        .friend-win .fr-ctrls { padding-bottom: 8px; }
         .friend-win .fr-mic { width: 56px; height: 56px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .fr-ring, .fr-core, .fr-core-glow, .fr-wave i, .fr-mini-orb, .fr-mic[aria-pressed="true"], .cw-live[data-on="1"] i { animation: none !important; }
+        .fr-ring, .fr-core, .fr-blob, .fr-wave i, .fr-mini-orb, .fr-mic[aria-pressed="true"], .cw-live[data-on="1"] i { animation: none !important; }
         .fr-orb, .fr-viz i { transition: none !important; }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -5754,51 +5747,49 @@ def create_app() -> FastAPI:
          desktop: a window like Maps. The server keeps no conversation. -->
     <section class="tool-win friend-win" id="friendWin" hidden aria-label="SARA Friend" tabindex="-1" data-mode="voice">
       <header class="tw-head fr-head">
-        <button type="button" class="fr-ibtn fr-back" id="frBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <span class="fr-brand" aria-hidden="true"><i></i></span>
-        <span class="fr-title"><b>SARA Friend</b><small><span class="fr-online" id="frOnline" data-on="1"><i></i><span id="frOnlineText">Online</span></span><span class="fr-sub" id="frSub">AI companion</span></small></span>
-        <div class="fr-mode" id="frModeWrap">
-          <button type="button" class="fr-mode-btn" id="frModeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="frModeMenu" title="Voice or text mode">
-            <span class="fr-mode-ic fr-ic-voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></span>
-            <span class="fr-mode-ic fr-ic-text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-            <span class="fr-mode-label" id="frModeLabel">Voice</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="fr-caret"><path d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div class="fr-mode-menu" id="frModeMenu" role="menu" aria-label="Friend mode" hidden>
-            <button type="button" role="menuitemradio" aria-checked="true" data-mode="voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span><b>Voice mode</b><small>Talk hands-on with SARA</small></span></button>
-            <button type="button" role="menuitemradio" aria-checked="false" data-mode="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span><b>Text mode</b><small>Chat by typing, no voice</small></span></button>
+        <button type="button" class="fr-ibtn fr-back" id="frBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <span class="fr-brand" aria-hidden="true"></span>
+        <span class="fr-title"><b>SARA</b><span class="fr-online" id="frOnline" data-on="1" title="Connection"><i></i><span id="frOnlineText">Online</span></span><span class="fr-sub" id="frSub" hidden>AI friend</span></span>
+        <div class="fr-more-wrap" id="frModeWrap">
+          <button type="button" class="fr-ibtn fr-more-btn" id="frMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="frMore" aria-label="More options" title="Options"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+          <div class="fr-more" id="frMore" role="menu" aria-label="SARA Friend options" hidden>
+            <div class="fr-seg" id="frModeMenu" role="group" aria-label="Mode">
+              <button type="button" role="menuitemradio" aria-checked="true" data-mode="voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span>Voice</span></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-mode="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Text</span></button>
+            </div>
+            <label class="fr-mi fr-mi-lang"><span><b>Language</b><small>SARA replies in</small></span>
+              <select id="frLang" class="fr-lang" aria-label="Reply language"><option value="auto">Auto</option><option value="en">English</option><option value="hi">हिंदी</option><option value="ur">اردو</option></select></label>
+            <button type="button" class="fr-mi fr-sw" id="frHands" role="menuitemcheckbox" aria-pressed="false" title="Hands-free: keep listening after each reply"><span><b>Hands-free</b><small>Keep listening after each reply</small></span><i class="fr-switch" aria-hidden="true"></i></button>
+            <button type="button" class="fr-mi fr-sw" id="frCapToggle" role="menuitemcheckbox" aria-pressed="false"><span><b>Live captions</b><small>Show words as SARA speaks</small></span><i class="fr-switch" aria-hidden="true"></i></button>
+            <button type="button" class="fr-mi fr-sw" id="frSpkMute" role="menuitemcheckbox" aria-pressed="false" aria-label="Mute SARA&#39;s voice"><span><b>Mute SARA&#39;s voice</b><small>Replies appear as text only</small></span><i class="fr-switch" aria-hidden="true"></i></button>
+            <button type="button" class="fr-mi fr-sw" id="frMicMute" role="menuitemcheckbox" aria-pressed="false" aria-label="Mute microphone"><span><b>Mute microphone</b><small>SARA won&#39;t listen</small></span><i class="fr-switch" aria-hidden="true"></i></button>
+            <hr>
+            <button type="button" class="fr-mi" id="frHist" role="menuitem" aria-expanded="false" aria-controls="frMsgs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span><b>Conversation</b><small>Show the transcript</small></span><b class="fr-count" id="frCount" hidden>0</b></button>
+            <button type="button" class="fr-mi" id="frSetBtn" role="menuitem" aria-label="Friend settings" aria-expanded="false" aria-controls="frSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span><b>Settings</b><small>Voice, memory, voice check</small></span></button>
           </div>
         </div>
-        <select id="frLang" class="fr-lang" aria-label="Reply language">
-          <option value="auto">Auto</option><option value="en">English</option><option value="hi">हिंदी</option><option value="ur">اردو</option>
-        </select>
-        <button type="button" class="fr-ibtn" id="frSetBtn" aria-label="Friend settings" aria-expanded="false" aria-controls="frSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.32.22.66.22 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         <span class="fr-winbtns">
-          <button type="button" class="fr-ibtn fr-wb" id="frMin" aria-label="Minimize SARA Friend" title="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-          <button type="button" class="fr-ibtn fr-wb" id="frMax" aria-label="Maximize SARA Friend" aria-pressed="false" title="Maximize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
-          <button type="button" class="fr-ibtn fr-wb tw-x" data-close title="Close" aria-label="Close SARA Friend"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button type="button" class="fr-ibtn fr-wb" id="frMin" aria-label="Minimize SARA Friend" title="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button type="button" class="fr-ibtn fr-wb" id="frMax" aria-label="Maximize SARA Friend" aria-pressed="false" title="Maximize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+          <button type="button" class="fr-ibtn fr-wb tw-x" data-close title="Close" aria-label="Close SARA Friend"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </span>
       </header>
       <button type="button" class="fr-mini" id="frMiniBar" aria-label="Restore SARA Friend" hidden>
-        <span class="fr-mini-orb" aria-hidden="true"></span><span class="fr-mini-text"><b>SARA Friend</b><small id="frMiniState">Ready</small></span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+        <span class="fr-mini-orb" aria-hidden="true"></span><span class="fr-mini-text"><b>SARA</b><small id="frMiniState">Ready</small></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
       </button>
       <div class="fr-body">
         <div class="fr-stage">
           <button type="button" class="fr-orb" id="frOrb" data-state="idle" aria-label="Talk to SARA">
             <span class="fr-halo" aria-hidden="true"></span>
-            <span class="fr-ring r1"></span><span class="fr-ring r2"></span><span class="fr-core"><span class="fr-core-glow"></span></span>
+            <span class="fr-ring r1"></span><span class="fr-ring r2"></span>
+            <span class="fr-core"><i class="fr-blob b1"></i><i class="fr-blob b2"></i><i class="fr-blob b3"></i><span class="fr-core-glow"></span></span>
             <span class="fr-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           </button>
           <div class="fr-viz" id="frViz" aria-hidden="true"></div>
           <div class="fr-state"><b id="frState" aria-live="polite">Ready</b><small id="frHint">Tap the mic and start talking</small></div>
           <div class="fr-caption" id="frCaption" aria-live="polite" hidden><span class="fr-cap-who" id="frCapWho">SARA</span><p id="frCapText" dir="auto"></p></div>
           <div class="fr-actions fr-cap-acts" id="frCapActs" hidden></div>
-          <div class="fr-transport">
-            <button type="button" class="fr-chip" id="frReplay" aria-label="Replay last answer" title="Replay last answer" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg><span>Replay</span></button>
-            <button type="button" class="fr-chip fr-stop" id="frStop" aria-label="Stop conversation" title="Stop" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
-            <button type="button" class="fr-chip" id="frHist" aria-expanded="false" aria-controls="frMsgs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Conversation</span><b class="fr-count" id="frCount" hidden>0</b></button>
-          </div>
         </div>
         <div class="fr-msgs" id="frMsgs" role="log" aria-live="polite" aria-label="Conversation with SARA Friend">
           <div class="fr-empty" id="frEmpty">
@@ -5820,16 +5811,20 @@ def create_app() -> FastAPI:
           <div><button type="button" class="fr-yes" id="frYes">Haan / Yes</button><button type="button" id="frNo">Nahi / No</button></div>
         </div>
         <div class="fr-ctrls" role="group" aria-label="Voice controls">
-          <button type="button" class="fr-cbtn" id="frHands" aria-pressed="false" title="Hands-free: keep listening after each reply"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg><span>Hands-free</span></button>
-          <button type="button" class="fr-cbtn" id="frMicMute" aria-pressed="false" aria-label="Mute microphone" title="Mute microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/><path class="fr-slash" d="M3 3l18 18"/></svg><span>Mute mic</span></button>
-          <button type="button" class="fr-mic" id="frMic" aria-label="Talk: tap to speak, hold to push-to-talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
-          <button type="button" class="fr-cbtn" id="frSpkMute" aria-pressed="false" aria-label="Mute SARA's voice" title="Mute SARA's voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path class="fr-spk-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="fr-slash" d="M3 3l18 18"/></svg><span>Speaker</span></button>
-          <button type="button" class="fr-cbtn" id="frCam" aria-label="Open camera" title="Open camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span>Camera</span></button>
+          <button type="button" class="fr-cbtn" id="frCam" aria-label="Open camera" title="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+          <button type="button" class="fr-cbtn" id="frKbd" aria-label="Type instead (Text mode)" title="Type instead"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 13h6M8 16.5h8"/></svg></button>
+          <button type="button" class="fr-mic" id="frMic" aria-label="Talk: tap to speak, hold to push-to-talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
+          <span class="fr-slot">
+            <button type="button" class="fr-cbtn fr-stop" id="frStop" aria-label="Stop" title="Stop" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+            <button type="button" class="fr-cbtn" id="frReplay" aria-label="Replay last answer" title="Replay last answer" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
+          </span>
+          <button type="button" class="fr-cbtn fr-end" id="frEnd" aria-label="End conversation" title="End conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <form class="fr-bar" id="frForm" autocomplete="off">
+          <button type="button" class="fr-tmic fr-tovoice" id="frVoiceBtn" aria-label="Back to Voice mode" title="Voice mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
           <textarea id="frInput" rows="1" maxlength="2000" dir="auto" placeholder="Message SARA…" aria-label="Message SARA Friend" enterkeyhint="send"></textarea>
-          <button type="button" class="fr-tmic" id="frMicText" aria-label="Talk to SARA" title="Talk to SARA"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
-          <button type="submit" class="fr-send" id="frSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          <button type="button" class="fr-tmic" id="frMicText" aria-label="Dictate a message" title="Dictate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
+          <button type="submit" class="fr-send" id="frSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </form>
       </div>
       <div class="fr-settings" id="frSettings" hidden role="dialog" aria-label="SARA Friend settings">
@@ -5839,6 +5834,7 @@ def create_app() -> FastAPI:
           <label class="fr-row">SARA's voice <select id="frVoice"><option value="">Automatic (by language)</option></select></label>
           <label class="fr-row">Speed <input type="range" id="frRate" min="0.7" max="1.4" step="0.05" value="1"><output id="frRateOut">1.0×</output></label>
           <p class="fr-small" id="frVoiceNote"></p>
+          <div class="fr-vcheck"><button type="button" id="frVoiceTest">Test SARA&#39;s voice</button><span class="fr-small" id="frVoiceTestOut" aria-live="polite"></span></div>
           <h4>Memory</h4>
           <div class="fr-mem-modes" role="radiogroup" aria-label="Memory">
             <label><input type="radio" name="frMem" value="off"> Off</label>
@@ -12244,7 +12240,7 @@ def create_app() -> FastAPI:
         let pendingTool = null, confirmFn = null, speakToken = 0, rearmT = null, convo = 0;
         let mode = "voice";                                // "voice" (orb first, replies spoken) | "text" (messaging, silent)
         const capBox = $("frCaption"), capText = $("frCapText"), capWho = $("frCapWho"), histBtn = $("frHist"), countEl = $("frCount");
-        const vizEl = $("frViz"), micText = $("frMicText"), modeBtn = $("frModeBtn"), modeMenu = $("frModeMenu");
+        const vizEl = $("frViz"), micText = $("frMicText"), modeBtn = $("frMoreBtn"), modeMenu = $("frModeMenu"), moreEl = $("frMore");
         const tw = toolWin("friendWin", "friendBtn", () => onOpen());
         const origClose = tw.close;
         tw.close = () => { stopConversation(); origClose(); };
@@ -12369,8 +12365,8 @@ def create_app() -> FastAPI:
           if (on && !typingEl) { typingEl = document.createElement("div"); typingEl.className = "fr-msg sara typing"; typingEl.innerHTML = '<div class="fr-bubble"><span class="fr-typing"><i></i><i></i><i></i></span></div>'; msgs.append(typingEl); msgs.scrollTop = msgs.scrollHeight; }
           else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
         }
-        const STATES = { idle: ["Ready", "Tap the mic and start talking"], listening: ["Listening…", "Speak now · tap to stop"],
-                         thinking: ["Thinking…", "SARA is preparing a reply"], speaking: ["Speaking…", "Tap the orb or mic to interrupt"] };
+        const STATES = { idle: ["Ready", "Tap the mic and talk to me"], listening: ["Listening…", "Go ahead, I'm listening"],
+                         thinking: ["Thinking…", "One moment…"], speaking: ["Speaking…", "Tap the orb to interrupt"] };
         const spkOff = () => spkMute.getAttribute("aria-pressed") === "true", micOff = () => micMute.getAttribute("aria-pressed") === "true";
         function setState(s) {
           state = s; orb.dataset.state = s; win.dataset.state = s;
@@ -12383,6 +12379,7 @@ def create_app() -> FastAPI:
           micBtn.setAttribute("aria-pressed", String(s === "listening")); micText.setAttribute("aria-pressed", String(s === "listening"));
           viz(s === "listening" || s === "speaking" ? s : null);
           stopBtn.hidden = !(s !== "idle" || handsFree);
+          replayBtn.hidden = !stopBtn.hidden;
           // Compact Friend controls on the camera screen follow the same state.
           const chip = document.getElementById("cwFriend"), cm = document.getElementById("cwMic");
           if (chip) { chip.dataset.state = s; document.getElementById("cwFriendState").textContent = s === "idle" ? "SARA Friend" : STATES[s][0]; }
@@ -12441,7 +12438,7 @@ def create_app() -> FastAPI:
         }
         function capStop() { clearInterval(cap.timer); cap.timer = null; }
         function capNeural() { unwait(); capStop(); cap.nb = cap.offs[cap.cur] || 0; }
-        function capFrac(f) { capTo(cap.nb + f * (cap.full.length - cap.nb)); }
+        function capFrac(f) { const seg = cap.pieces[cap.cur] || ""; capTo(cap.nb + f * seg.length); }
         function revealAll(text) {
           capStop(); unwait();
           if (text && mode === "voice") capPaint(plain(text), "sara");
@@ -12450,7 +12447,7 @@ def create_app() -> FastAPI:
         // ---- waveform: lively bars while listening / speaking (motion only, no audio is read)
         const bars = [];
         for (let i = 0; i < 32; i++) { const b = document.createElement("i"); vizEl.append(b); bars.push(b); }
-        const lv = bars.map(() => 0);
+        const lv = bars.map(() => 0), freqBuf = new Uint8Array(128);
         let vizKind = null, vizRaf = 0, vizT = 0;
         const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         function viz(kind) {
@@ -12463,12 +12460,15 @@ def create_app() -> FastAPI:
           if (!vizKind || win.hidden || document.hidden) return;
           vizT = t / 1000;
           const speak = vizKind === "speaking";
-          // Syllable-like energy: a slow envelope times faster flutter, louder in the middle bars.
-          const env = speak ? 0.55 + 0.45 * Math.abs(Math.sin(vizT * 3.1) * Math.sin(vizT * 1.7 + 1)) : 0.25 + 0.35 * Math.abs(Math.sin(vizT * 2.3));
+          // Neural voice: driven by the real signal (analyser). Otherwise a syllable-like envelope.
+          const real = speak ? readLevel() : -1;
+          if (real >= 0 && analyser) analyser.getByteFrequencyData(freqBuf);
+          const env = real >= 0 ? Math.min(1, real * 5) : speak ? 0.55 + 0.45 * Math.abs(Math.sin(vizT * 3.1) * Math.sin(vizT * 1.7 + 1)) : 0.25 + 0.35 * Math.abs(Math.sin(vizT * 2.3));
           let sum = 0;
           for (let i = 0; i < bars.length; i++) {
             const mid = 1 - Math.abs(i - (bars.length - 1) / 2) / (bars.length / 2);
-            const target = env * (0.25 + 0.75 * mid) * (0.55 + 0.45 * Math.random());
+            const band = real >= 0 ? freqBuf[2 + Math.round(Math.abs(i - (bars.length - 1) / 2) * 2)] / 255 : 0;
+            const target = real >= 0 ? Math.min(1, 0.15 + band * 1.1) * (0.4 + 0.6 * env) : env * (0.25 + 0.75 * mid) * (0.55 + 0.45 * Math.random());
             lv[i] += (target - lv[i]) * 0.35; sum += lv[i];
             bars[i].style.height = Math.max(3, Math.round(lv[i] * 32)) + "px";
           }
@@ -12477,11 +12477,15 @@ def create_app() -> FastAPI:
         }
 
         // ---- mode: Voice (default) or Text
-        function closeModeMenu() { modeMenu.hidden = true; modeBtn.setAttribute("aria-expanded", "false"); }
+        function closeModeMenu() { moreEl.hidden = true; modeBtn.setAttribute("aria-expanded", "false"); }
+        // Menu switches mirror their state for assistive tech.
+        function syncSw() { moreEl.querySelectorAll(".fr-sw").forEach(b => b.setAttribute("aria-checked", b.getAttribute("aria-pressed"))); }
+        let captions = store("saraFriendCaptions") !== "off";
+        function paintCaptions() { win.classList.toggle("fr-nocap", !captions); $("frCapToggle").setAttribute("aria-pressed", String(captions)); syncSw(); }
         function setMode(m) {
           m = m === "text" ? "text" : "voice";
           const was = mode; mode = m;
-          win.dataset.mode = m; $("frModeLabel").textContent = m === "text" ? "Text" : "Voice";
+          win.dataset.mode = m;
           modeMenu.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.mode === m)));
           closeModeMenu();
           if (m === "text" && was !== "text") {
@@ -12510,31 +12514,116 @@ def create_app() -> FastAPI:
           if (cur.trim()) out.push(cur.trim());
           return out.filter(Boolean);
         }
-        // Free fallback voice: the server's existing neural /tts (Edge voices, no key).
+        // ---- SARA's voice -------------------------------------------------------------
+        // Primary: the server's free neural voice (/tts, Edge voices, no key) played in ONE
+        // <audio> element. Unlike browser speech, its playback can be verified (the element
+        // reports real time, and an analyser measures the actual signal), so "Speaking" is
+        // shown only while sound is really playing. Fallback: the browser's own speech.
+        // One voice per language for the whole conversation (no switching between sentences).
+        let convoVoice = "";                       // "en" | "hi" | "ur": fixed once chosen
         const ttsLang = (text) => {
           const sl = scriptLang(text);
-          return sl === "ur" ? "ur" : (sl === "hi" || isDesi(text)) ? "hi" : "en";
+          if (sl === "ur") return "ur";             // Urdu script needs the Urdu reader
+          if (sl === "hi" || isDesi(text) || lang === "hi") { if (convoVoice !== "ur") convoVoice = "hi"; return "hi"; }
+          return convoVoice === "hi" ? "hi" : (convoVoice = convoVoice || "en", "en");   // Hinglish chat keeps her Hindi voice
         };
-        let voiceAudio = null, voiceFetch = null, unlocked = false, blockedShown = false;
-        // Called from taps (open, send, mic, replay): browsers only let speech that a
-        // user started play later, after the reply arrives (iOS Safari, Android Chrome).
-        const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+        let voiceAudio = null, voiceFetch = null, unlocked = false, fctx = null, analyser = null, routed = null, liveLevel = 0;
+        const diag = window.__frVoiceDiag = { engine: "", tts_status: 0, bytes: 0, playing: false, seconds: 0, peak: 0, error: "" };
+        // A real (0.1 s) silent clip: playing it inside a tap unlocks the element on iOS / Android.
+        const silentUrl = (() => { const n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+          w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+          v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+          return URL.createObjectURL(new Blob([b], { type: "audio/wav" })); })();
+        function audioEl() { if (!voiceAudio) { voiceAudio = new Audio(); voiceAudio.preload = "auto"; window.__frAudioEl = voiceAudio; } return voiceAudio; }
+        // Called from taps (send, mic, orb, replay, camera, test): browsers only allow sound
+        // that a user gesture started, and the reply arrives later (iOS Safari, Android Chrome).
         function unlockVoice() {
+          const a = audioEl();
+          try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { fctx = fctx || new AC(); if (fctx.state !== "running") fctx.resume().catch(() => {}); } } catch (e) {}
           if (unlocked) return;
           unlocked = true;
-          // Only phones/tablets need this (desktop browsers allow speech once the page has been used).
+          try { if (a.paused) { a.src = silentUrl; const p = a.play(); if (p && p.catch) p.catch(() => {}); } } catch (e) {}
+          // Phones also need the browser speech engine woken by a tap (it is the fallback).
           const touch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
           try { if (touch && synth && !synth.speaking && !synth.pending) { const u = new SpeechSynthesisUtterance(""); u.volume = 0; synth.speak(u); } } catch (e) {}
-          try { voiceAudio = voiceAudio || new Audio(); voiceAudio.src = SILENT_WAV; const p = voiceAudio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
         }
-        function blocked() {
-          hintEl.textContent = "Voice blocked by the browser · tap ⟲ Replay";
-          window.__frVoiceBlocked = (window.__frVoiceBlocked || 0) + 1;
-          if (blockedShown) return;
-          blockedShown = true;
-          push("sara", "🔇 The browser blocked SARA's voice. Tap the Replay button (⟲) to hear the answer, or check that this site may play sound. · Browser ne awaaz rok di; sunne ke liye Replay (⟲) dabaiye.", { err: true });
+        // Route the element through an analyser (real level for the orb + proof of signal) only
+        // while the context runs: a suspended context would silence the element.
+        function route(a) {
+          if (routed === a || !fctx || fctx.state !== "running") return routed === a;
+          if (routed) return false;                 // an element can be routed only once
+          try {
+            const src = fctx.createMediaElementSource(a); analyser = fctx.createAnalyser(); analyser.fftSize = 256;
+            src.connect(analyser); analyser.connect(fctx.destination); routed = a; return true;
+          } catch (e) { return false; }
         }
-        // One browser-voice piece. Resolves "ok", "stopped" (we cancelled it) or "failed".
+        const lvlBuf = new Uint8Array(128);
+        function readLevel() {
+          if (!analyser || routed !== voiceAudio || voiceAudio.paused) return -1;
+          analyser.getByteTimeDomainData(lvlBuf);
+          let s = 0; for (let i = 0; i < lvlBuf.length; i++) { const d = (lvlBuf[i] - 128) / 128; s += d * d; }
+          const rms = Math.sqrt(s / lvlBuf.length); if (rms > diag.peak) diag.peak = +rms.toFixed(3);
+          return rms;
+        }
+        function voiceError(kind, detail) {
+          // Sanitized: what failed and a status code, never URLs, keys or message text.
+          const why = { blocked: "The browser blocked sound for this page", tts: "SARA's online voice didn't answer" + (detail ? " (" + detail + ")" : ""),
+                        silent: "No sound came out", browser: "This browser couldn't speak the reply" }[kind] || "Voice failed";
+          diag.error = kind + (detail ? ":" + detail : "");
+          window.__frVoiceFailed = (window.__frVoiceFailed || 0) + 1;
+          if (kind === "blocked") window.__frVoiceBlocked = (window.__frVoiceBlocked || 0) + 1;
+          hintEl.textContent = why + " · tap Replay to try again";
+          voiceNotice(why);
+        }
+        let noticeShown = "";
+        function voiceNotice(why) {
+          if (noticeShown === why) return;
+          noticeShown = why;
+          push("sara", "🔇 " + why + ". Tap Replay to hear the answer" + (why.startsWith("The browser blocked") ? ", and check that this site may play sound." : ".") +
+               " · Awaaz nahi chal paayi; Replay dabaiye.", { err: true });
+        }
+        // Fetch one neural clip. Resolves a Blob or { fail: status }.
+        function fetchClip(text, token) {
+          const ctl = new AbortController(); voiceFetch = ctl;
+          const q = new URLSearchParams({ text, lang: ttsLang(text), gender: "female", style: "friend" });
+          return fetch("/tts?" + q, { signal: ctl.signal })
+            .then(async (r) => { diag.tts_status = r.status; if (!r.ok) return { fail: String(r.status) }; const b = await r.blob();
+                                 diag.bytes = b.size; return b.size > 200 ? b : { fail: "empty" }; })
+            .catch((e) => ({ fail: e && e.name === "AbortError" ? "stopped" : "network" }))
+            .finally(() => { if (voiceFetch === ctl) voiceFetch = null; });
+        }
+        // Play one clip. Resolves "ok" | "stopped" | "blocked" | "failed".
+        function playClip(blob, segIdx, token) {
+          return new Promise((resolve) => {
+            let a = audioEl();
+            if (routed === a && fctx && fctx.state !== "running") { try { fctx.resume(); } catch (e) {} }
+            if (routed === a && fctx && fctx.state !== "running") { a = new Audio(); }   // never play into a stopped context
+            else route(a);
+            const url = URL.createObjectURL(blob);
+            let done = false, started = false;
+            const end = (r) => {
+              if (done) return; done = true; clearTimeout(noStart);
+              a.onended = a.onerror = a.onpause = a.ontimeupdate = a.onplaying = null;
+              try { URL.revokeObjectURL(url); } catch (e) {}
+              resolve(r);
+            };
+            const noStart = setTimeout(() => { if (!started) { try { a.pause(); } catch (e) {} end(token === speakToken ? "failed" : "stopped"); } }, 6000);
+            a.onplaying = () => {
+              if (token !== speakToken) return end("stopped");
+              started = true; diag.playing = true; diag.engine = "neural";
+              window.__frSpoke = (window.__frSpoke || 0) + 1;
+              capPiece(segIdx); capNeural(); setState("speaking");          // speaking only once sound really plays
+            };
+            a.ontimeupdate = () => { diag.seconds = +a.currentTime.toFixed(2); if (a.duration > 0 && isFinite(a.duration)) capFrac(a.currentTime / a.duration); };
+            a.onended = () => end(token === speakToken ? "ok" : "stopped");
+            a.onerror = () => end(token === speakToken ? "failed" : "stopped");
+            a.onpause = () => { if (!a.ended && started) end("stopped"); };
+            a.src = url;
+            const p = a.play();
+            if (p && p.then) p.catch((e) => end(e && e.name === "NotAllowedError" ? "blocked" : token === speakToken ? "failed" : "stopped"));
+          });
+        }
+        // Browser-speech fallback for one piece. Resolves "ok" | "stopped" | "failed".
         function sayBrowser(piece, v, token) {
           return new Promise((resolve) => {
             let started = false, done = false;
@@ -12543,8 +12632,8 @@ def create_app() -> FastAPI:
             window.__frUtter = u;                    // keep a reference: Chrome drops events of collected utterances
             if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
             else if (scriptLang(piece) === "hi") u.lang = "hi-IN";
-            u.rate = parseFloat(store("saraFriendRate") || "1") || 1;
-            u.onstart = () => { started = true; window.__frSpoke = (window.__frSpoke || 0) + 1; capRun(u.rate); };
+            u.rate = 0.95 * (parseFloat(store("saraFriendRate") || "1") || 1);   // calm, not rushed
+            u.onstart = () => { if (token !== speakToken) return; started = true; diag.engine = "browser"; diag.playing = true; window.__frSpoke = (window.__frSpoke || 0) + 1; setState("speaking"); capRun(u.rate); };
             u.onboundary = (e) => { if (e && e.name !== "sentence") capTo((e.charIndex || 0) + (e.charLength || 0), null, true); };
             u.onend = () => finish(token === speakToken ? "ok" : "stopped");
             u.onerror = (e) => {
@@ -12552,42 +12641,10 @@ def create_app() -> FastAPI:
               window.__frSpeechErrors = (window.__frSpeechErrors || []).concat(err || "error");
               finish(token !== speakToken || err === "interrupted" || err === "canceled" ? "stopped" : "failed");
             };
-            // Dropped silently (no voice engine, blocked, stuck queue): no start within 3 s.
             const noStart = setTimeout(() => { if (!started) { try { synth.cancel(); } catch (e) {} finish(token === speakToken ? "failed" : "stopped"); } }, 3000);
-            // Started but "end" never comes (Chrome bug): don't hang the conversation.
             const maxT = setTimeout(() => finish(token === speakToken ? "ok" : "stopped"), Math.min(60000, 4000 + piece.length * 110));
-            try {
-              if (synth.speaking || synth.pending) synth.cancel();
-              if (synth.paused) synth.resume();      // a paused engine queues forever
-              synth.speak(u);
-            } catch (e) { finish("failed"); }
+            try { if (synth.speaking || synth.pending) synth.cancel(); if (synth.paused) synth.resume(); synth.speak(u); } catch (e) { finish("failed"); }
           });
-        }
-        // One neural piece from /tts. Resolves "ok", "stopped", "blocked" or "failed".
-        async function sayNeural(piece, token) {
-          const ctl = new AbortController(); voiceFetch = ctl;
-          let blob = null;
-          try {
-            const r = await fetch("/tts?" + new URLSearchParams({ text: piece, lang: ttsLang(piece), gender: typeof assistantGender === "function" ? assistantGender() : "female" }), { signal: ctl.signal });
-            if (r.ok) blob = await r.blob();
-          } catch (e) { blob = null; }
-          if (voiceFetch === ctl) voiceFetch = null;
-          if (token !== speakToken || !window.saraAudio.owns("friend")) return "stopped";
-          if (!blob || !blob.size) return "failed";
-          const a = voiceAudio || (voiceAudio = new Audio());
-          const url = URL.createObjectURL(blob);
-          try {
-            return await new Promise((resolve) => {
-              const end = (r) => { a.onended = a.onerror = a.onpause = a.ontimeupdate = null; resolve(r); };
-              a.ontimeupdate = () => { if (a.duration > 0 && isFinite(a.duration)) capFrac(a.currentTime / a.duration); };
-              a.onended = () => end("ok"); a.onerror = () => end("failed");
-              a.onpause = () => { if (!a.ended) end("stopped"); };
-              a.src = url;
-              const p = a.play();
-              if (p && p.then) p.then(() => { window.__frSpoke = (window.__frSpoke || 0) + 1; capNeural(); },
-                                       (e) => end(e && e.name === "NotAllowedError" ? "blocked" : "failed"));
-            });
-          } finally { try { URL.revokeObjectURL(url); } catch (e) {} }
         }
         async function speak(text, userTap) {
           const token = ++speakToken;
@@ -12597,33 +12654,44 @@ def create_app() -> FastAPI:
           stopListening(true);                                     // never listen while speaking
           clearTimeout(rearmT);
           if (synth && (synth.speaking || synth.pending)) synth.cancel();
-          if (voiceAudio) { try { voiceAudio.pause(); } catch (e) {} }
-          const v = voiceFor(text);
-          // Browser voice when one fits the language; otherwise straight to the free neural voice.
-          let useBrowser = !!synth && !(scriptLang(text) === "ur" && !v);
-          const pieces = chunks(plain(text).slice(0, 3000), useBrowser ? 220 : 600);
-          if (!pieces.length) { revealAll(text); return false; }
-          capBegin(pieces, text);
-          setState("speaking");
-          let outcome = "ok";
-          for (let i = 0; i < pieces.length; i++) {
+          if (voiceAudio && !voiceAudio.paused) { try { voiceAudio.pause(); } catch (e) {} }
+          Object.assign(diag, { engine: "", tts_status: 0, bytes: 0, playing: false, seconds: 0, peak: 0, error: "" });
+          const clean = plain(text).slice(0, 2800);
+          const sentences = chunks(clean, 220);
+          if (!sentences.length) { revealAll(text); return false; }
+          // Two clips: the first sentence (so the voice starts quickly), then the rest (fetched meanwhile).
+          const segs = sentences.length > 1 ? [sentences[0], sentences.slice(1).join(" ")] : sentences;
+          capBegin(segs);
+          setState("thinking"); hintEl.textContent = "Getting SARA's voice ready…";
+          const clips = segs.map((s) => fetchClip(s, token));
+          let outcome = "ok", failedAt = -1;
+          for (let i = 0; i < segs.length; i++) {
             if (token !== speakToken || !window.saraAudio.owns("friend")) { outcome = "stopped"; break; }
-            capPiece(i);
-            let r = useBrowser ? await sayBrowser(pieces[i], v, token) : "failed";
-            if (r === "failed") {
-              // Browser speech didn't start: the rest goes through the neural voice.
-              if (useBrowser) { useBrowser = false; window.__frFallback = (window.__frFallback || 0) + 1; }
-              r = await sayNeural(pieces.slice(i).join(" ").slice(0, 3000), token);
-              if (r === "ok") { i = pieces.length; }
-            }
-            if (r !== "ok") { outcome = r; break; }
-            capTo(Infinity, i);
+            const blob = await clips[i];
+            if (token !== speakToken) { outcome = "stopped"; break; }
+            if (!(blob instanceof Blob)) { outcome = "tts"; diag.error = "tts:" + blob.fail; failedAt = i; break; }
+            const r = await playClip(blob, i, token);
+            if (r === "ok") { capTo(Infinity, i); if (i < segs.length - 1) await new Promise(res => setTimeout(res, 180)); continue; }   // natural pause between parts
+            outcome = r; failedAt = i; break;
+          }
+          // Neural voice failed (server down / rate-limited / didn't start): browser speech for what's left.
+          const fbVoice = (outcome === "tts" || outcome === "failed") ? voiceFor(text) : null;
+          // Urdu script with no Urdu voice on the device: a different-language voice would read it wrongly.
+          const fbOk = !(scriptLang(text) === "ur" && !fbVoice);
+          if ((outcome === "tts" || outcome === "failed") && fbOk && synth && token === speakToken && window.saraAudio.owns("friend")) {
+            const v = fbVoice;
+            const rest = chunks(segs.slice(failedAt).join(" "), 220);
+            window.__frFallback = (window.__frFallback || 0) + 1;
+            let r = "ok";
+            for (const piece of rest) { r = await sayBrowser(piece, v, token); if (r !== "ok") break; }
+            if (r === "ok") outcome = "ok"; else if (r === "stopped") outcome = "stopped"; else outcome = outcome === "tts" ? "tts+browser" : "silent";
           }
           revealAll(text);
           if (token !== speakToken) return false;                  // interrupted: whoever stopped us set the state
           setState("idle");
-          if (outcome === "blocked") blocked();
-          else if (outcome === "failed") { hintEl.textContent = "Voice unavailable right now · the reply is shown as text"; window.__frVoiceFailed = (window.__frVoiceFailed || 0) + 1; }
+          if (outcome === "blocked") voiceError("blocked");
+          else if (outcome === "tts+browser" || outcome === "tts") voiceError("tts", (diag.error || "").split(":")[1]);
+          else if (outcome === "silent" || outcome === "failed") voiceError(diag.engine ? "silent" : "browser");
           return outcome === "ok";
         }
         function stopSpeaking() {
@@ -12631,7 +12699,8 @@ def create_app() -> FastAPI:
           if (synth) { try { synth.cancel(); } catch (e) {} }
           if (voiceFetch) { try { voiceFetch.abort(); } catch (e) {} voiceFetch = null; }
           if (voiceAudio) { try { voiceAudio.pause(); voiceAudio.removeAttribute("src"); } catch (e) {} }
-          if (state === "speaking") setState("idle");
+          capStop();
+          if (state === "speaking" || (state === "thinking" && hintEl.textContent.startsWith("Getting SARA"))) setState("idle");
         }
 
         // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
@@ -12762,7 +12831,8 @@ def create_app() -> FastAPI:
           if (state === "speaking" || state === "listening") return;   // the user interrupted: their action owns the state
           setState("idle");
           // Listen again only after speech has fully ended, and only in Hands-free mode.
-          if (handsFree) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && convo === mine && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
+          // 600 ms: the room's echo of SARA's last word has died away before the mic opens.
+          if (handsFree) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && convo === mine && window.saraAudio.valid("friend", tok)) listen(); }, 600); }
           else releaseMainMic();
         }
         // Run an allowlisted action with SARA's existing tools.
@@ -12819,6 +12889,7 @@ def create_app() -> FastAPI:
         async function onOpen() {
           claimAudio();
           setMode("voice");                               // Friend always opens voice-first
+          paintCaptions();
           capBox.hidden = true; win.classList.remove("fr-hist"); histBtn.setAttribute("aria-expanded", "false");
           setState("idle");
           renderAll(); renderMem(); voicesUi();
@@ -12827,7 +12898,7 @@ def create_app() -> FastAPI:
           $("frModelNote").textContent = cfg.enabled
             ? "AI: Google Gemini (" + (cfg.model || "") + ", free tier). Limit: " + (cfg.daily_limit || "no") + " messages/day on this server."
             : "Gemini isn't configured on this server yet (GEMINI_API_KEY). Tools and camera still work.";
-          $("frSub").textContent = cfg.enabled ? "AI companion · Gemini" : "AI companion · setup needed";
+          $("frSub").textContent = cfg.enabled ? "AI friend" : "AI friend · setup needed";
           paintOnline();
           if (!window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus({ preventScroll: true }), 50);
         }
@@ -12854,17 +12925,33 @@ def create_app() -> FastAPI:
         micText.addEventListener("click", () => { unlockVoice(); interruptOrTalk(); });
         modeBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const open = modeMenu.hidden; modeMenu.hidden = !open; modeBtn.setAttribute("aria-expanded", String(open));
-          if (open) (modeMenu.querySelector('[aria-checked="true"]') || modeMenu.querySelector("button")).focus();
+          const open = moreEl.hidden; moreEl.hidden = !open; modeBtn.setAttribute("aria-expanded", String(open));
+          if (open) { syncSw(); (modeMenu.querySelector('[aria-checked="true"]') || moreEl.querySelector("button")).focus(); }
         });
         modeMenu.addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) { setMode(b.dataset.mode); modeBtn.focus(); } });
-        modeMenu.addEventListener("keydown", (e) => {
-          const items = [...modeMenu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+        moreEl.addEventListener("keydown", (e) => {
+          const items = [...moreEl.querySelectorAll("button, select")], i = items.indexOf(document.activeElement);
           if (e.key === "Escape") { e.stopPropagation(); closeModeMenu(); modeBtn.focus(); }
-          else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+          else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.activeElement.tagName !== "SELECT") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
         });
-        document.addEventListener("pointerdown", (e) => { if (!modeMenu.hidden && !e.target.closest("#frModeWrap")) closeModeMenu(); });
+        moreEl.addEventListener("click", () => setTimeout(syncSw, 0));
+        document.addEventListener("pointerdown", (e) => { if (!moreEl.hidden && !e.target.closest("#frModeWrap")) closeModeMenu(); });
+        $("frCapToggle").addEventListener("click", () => { captions = !captions; store("saraFriendCaptions", captions ? "on" : "off"); paintCaptions(); });
+        $("frKbd").addEventListener("click", () => setMode("text"));
+        $("frVoiceBtn").addEventListener("click", () => setMode("voice"));
+        $("frEnd").addEventListener("click", () => tw.close());
+        // Settings > "Test SARA's voice": plays one line and reports what really happened.
+        $("frVoiceTest").addEventListener("click", async () => {
+          const out = $("frVoiceTestOut"); out.textContent = "Playing…";
+          unlockVoice();
+          const ok = await speak(lang === "en" ? "Hi! This is SARA. Can you hear me clearly?" : "Hi! Main SARA hoon. Meri awaaz saaf aa rahi hai?", true);
+          const d = window.__frVoiceDiag || {};
+          out.textContent = ok && d.engine === "neural" ? "✓ Online voice played " + d.seconds + " s (signal level " + (d.peak || "n/a") + "). If you heard nothing, check the device volume."
+            : ok ? "✓ Browser voice spoke (this browser can't report the sound level). If you heard nothing, check the device volume."
+            : "✗ " + (d.error ? "Voice failed (" + d.error + ")" : "Voice is muted or SARA isn't active") + ".";
+        });
         histBtn.addEventListener("click", () => {
+          closeModeMenu();
           const on = !win.classList.contains("fr-hist");
           win.classList.toggle("fr-hist", on); histBtn.setAttribute("aria-expanded", String(on)); paintCount();
           if (on) requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
@@ -12886,7 +12973,7 @@ def create_app() -> FastAPI:
         stopBtn.addEventListener("click", stopConversation);
         $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { unlockVoice(); const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
         $("frLang").addEventListener("change", (e) => { lang = e.target.value; store("saraFriendLang", lang); });
-        $("frSetBtn").addEventListener("click", () => { const s = $("frSettings"); s.hidden = !s.hidden; $("frSetBtn").setAttribute("aria-expanded", String(!s.hidden)); if (!s.hidden) { renderMem(); voicesUi(); } });
+        $("frSetBtn").addEventListener("click", () => { closeModeMenu(); const s = $("frSettings"); s.hidden = !s.hidden; $("frSetBtn").setAttribute("aria-expanded", String(!s.hidden)); if (!s.hidden) { renderMem(); voicesUi(); } });
         $("frSetClose").addEventListener("click", () => { $("frSettings").hidden = true; $("frSetBtn").setAttribute("aria-expanded", "false"); });
         $("frVoice").addEventListener("change", (e) => store("saraFriendVoice", e.target.value));
         $("frRate").addEventListener("input", (e) => { store("saraFriendRate", e.target.value); $("frRateOut").textContent = (+e.target.value).toFixed(1) + "×"; });
@@ -14446,7 +14533,7 @@ def create_app() -> FastAPI:
         return {"ok": True, "message": ev.message, "id": ev.id}
 
     @app.get("/tts")
-    async def tts(text: str, lang: str = "en", gender: str = "female"):
+    async def tts(text: str, lang: str = "en", gender: str = "female", style: str = ""):
         """Render text to a neural-voice MP3 (Edge TTS).
 
         Returns 503 if neural TTS is unavailable (not installed or no network)
@@ -14460,12 +14547,13 @@ def create_app() -> FastAPI:
             return Response(status_code=204)
         if is_cloud:
             text = text[:_MAX_TTS_CHARS]
-        key = (text, lang, gender, speech_settings())   # new speed/volume -> fresh audio
+        style = "friend" if style == "friend" else ""
+        key = (text, lang, gender, style, speech_settings())   # new speed/volume -> fresh audio
         cached = _tts_cache.get(key)
         if cached is not None:
             return Response(content=cached, media_type="audio/mpeg")
         try:
-            audio = await synthesize(text, lang=lang, gender=gender)
+            audio = await synthesize(text, lang=lang, gender=gender, style=style)
         except Exception:  # noqa: BLE001
             return Response(status_code=503)
         if len(_tts_cache) < _TTS_CACHE_MAX:

@@ -22,9 +22,10 @@ _VOICES = {
     # Arabic (e.g. "Bismillah" before a Quran recitation).
     ("ar", "female"): "ar-SA-ZariyahNeural",
     ("ar", "male"): "ar-SA-HamedNeural",
-    # Urdu script (SARA Friend replies when the device has no Urdu voice of its own).
-    ("ur", "female"): "ur-PK-UzmaNeural",
-    ("ur", "male"): "ur-PK-AsadNeural",
+    # Urdu script (SARA Friend). ur-PK-UzmaNeural returns no audio when a volume boost is set,
+    # so the Indian-Urdu voices are used: they work with every setting.
+    ("ur", "female"): "ur-IN-GulNeural",
+    ("ur", "male"): "ur-IN-SalmanNeural",
 }
 
 _DEFAULT = _VOICES[("en", "female")]
@@ -55,7 +56,7 @@ def pick_voice(lang: str, gender: str) -> str:
     return _VOICES.get((lang, gender), _DEFAULT)
 
 
-async def synthesize(text: str, *, lang: str = "en", gender: str = "female") -> bytes:
+async def synthesize(text: str, *, lang: str = "en", gender: str = "female", style: str = "") -> bytes:
     """Render ``text`` to MP3 audio bytes with an Edge neural voice.
 
     Raises ``RuntimeError`` if ``edge-tts`` is not installed; other exceptions
@@ -73,9 +74,21 @@ async def synthesize(text: str, *, lang: str = "en", gender: str = "female") -> 
     rate, volume = speech_settings()
     if str(lang).lower().startswith("ar"):
         rate = "-10%"          # Arabic (Bismillah / duas): calm and clear, not rushed
-    communicate = edge_tts.Communicate(text, voice, rate=rate, volume=volume)
-    chunks: list[bytes] = []
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            chunks.append(chunk["data"])
-    return b"".join(chunks)
+    elif style == "friend":
+        rate = "+0%"           # SARA Friend: an unhurried, conversational pace
+    async def render(vol: str) -> bytes:
+        chunks: list[bytes] = []
+        async for chunk in edge_tts.Communicate(text, voice, rate=rate, volume=vol).stream():
+            if chunk["type"] == "audio":
+                chunks.append(chunk["data"])
+        return b"".join(chunks)
+
+    try:
+        audio = await render(volume)
+    except Exception:  # noqa: BLE001  (some voices reject a volume boost: try once at normal volume)
+        if volume == "+0%":
+            raise
+        audio = b""
+    if not audio and volume != "+0%":
+        audio = await render("+0%")
+    return audio
