@@ -5,6 +5,51 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ---
 
+## 2026-12-02
+
+### SARA Friend voice: assistant soundscape silenced under Friend, Friend replies reliably spoken (branch `fix/sara-friend-voice-playback`)
+
+Live report after PR #7 (Gemini text working, `/friend/diagnose` `generate_ok: true`): the assistant's
+background sound kept playing when Friend opened, and Friend answered in text only. Verified on the live
+site in desktop Chrome before changing anything.
+
+- **Root cause (assistant "background voice"): the globe soundscape, not the voice path.** The dashboard's
+  Web Audio globe sound (ambient hum, generative pad music, bells, radar pings) only followed globe
+  visibility and the assistant's visual state; it never checked the audio owner. On production with
+  Friend open (`FRIEND_MODE`) it created 21 new oscillators in 8 s. Earlier fixes covered `/tts` audio,
+  `speechSynthesis` and the mic only, and every older test stubbed speech, so this was never measured.
+  Fix: the globe sound is part of the assistant's audio; whenever Friend owns the speaker it is cut at once
+  (gains to 0, AudioContext suspended, no new notes or pings, taps inside Friend don't restart it) and
+  it resumes when Friend closes. The assistant's neural voice itself was verified to pause on the
+  Friend click in production (real `<audio>`, paused at 5.9 s).
+- **Dead safety net fixed.** The assistant's "never play while Friend owns the speaker" guard listened
+  for `play` on `document`, but `new Audio()` elements aren't in the document, so it never fired.
+  The guard is now on each assistant voice element.
+- **Friend voice: one fragile path replaced by a checked one.** Friend spoke only through the browser's
+  speech engine, with no watchdog, no fallback and no error: an utterance the browser dropped, blocked or
+  had no voice for left the reply as text, silently (and Urdu script with no Urdu voice was never spoken).
+  Now: replies are spoken in sentence-sized pieces (Chrome stops long utterances), the utterance is kept
+  referenced, a paused engine is resumed, and if speech hasn't started within 3 s the rest is spoken by the
+  existing free neural `/tts` voice (Edge voices, no key; Urdu voices `ur-PK-UzmaNeural` /
+  `ur-PK-AsadNeural` added). Taps on send / mic / orb / Replay / quick prompts unlock playback for the
+  reply that follows (iOS Safari, Android Chrome). If the browser still blocks playback, Friend shows a
+  clear message pointing to Replay. Speaker stays ON by default; the mic stays user-controlled.
+- **No overlap, no stale speech.** Friend's mic is stopped while it speaks; Hands-free listens again only
+  after the voice has ended. Closing Friend stops its voice and mic, aborts a neural download in flight,
+  and a Gemini reply that arrives after closing is shown but never spoken. The assistant's Voice and
+  Auto Mic settings are left untouched and its soundscape returns.
+- **Camera mode:** unchanged commands; Friend keeps speaking with the camera in front (compact controls),
+  the assistant's sound stays off, and closing the camera brings the conversation back and releases the stream.
+- **Tests:** new `tests/e2e/test_friend_voice_real_e2e.py` (8 tests) uses Chrome's **real**
+  `speechSynthesis`, `<audio>` and Web Audio; only the mic, Gemini and `/tts` bytes are simulated.
+  Focused runs (Chromium): new tests 8/8, `test_audio_session_e2e`, `test_real_audio_e2e`,
+  `test_friend_camera_e2e` pass; `test_friend.py` + `test_cloud.py` 213 passed. WebKit and the full
+  regression suite were not run. Gemini code, keys, model and client lifecycle unchanged.
+- **Not verified physically:** what is actually heard through speakers. Checks rely on browser state
+  (speech `start`/`end` events, `<audio>` time, AudioContext state). Mobile devices not tested.
+
+---
+
 ## 2026-12-01
 
 ### 3:20 PM IST: Production hotfix: Gemini never reached Google; assistant audio races (branch `fix/sara-gemini-client-lifecycle-audio-abort`)

@@ -22,6 +22,9 @@ _VOICES = {
     # Arabic (e.g. "Bismillah" before a Quran recitation).
     ("ar", "female"): "ar-SA-ZariyahNeural",
     ("ar", "male"): "ar-SA-HamedNeural",
+    # Urdu script (SARA Friend replies when the device has no Urdu voice of its own).
+    ("ur", "female"): "ur-PK-UzmaNeural",
+    ("ur", "male"): "ur-PK-AsadNeural",
 }
 
 _DEFAULT = _VOICES[("en", "female")]
@@ -44,9 +47,10 @@ def speech_settings() -> tuple[str, str]:
 
 
 def pick_voice(lang: str, gender: str) -> str:
-    """Return the Edge voice name for a language ('en'/'hi'/'ar') and gender."""
+    """Return the Edge voice name for a language ('en'/'hi'/'ar'/'ur') and gender."""
     low = str(lang).lower()
-    lang = "hi" if low.startswith("hi") else "ar" if low.startswith("ar") else "en"
+    lang = ("hi" if low.startswith("hi") else "ar" if low.startswith("ar")
+            else "ur" if low.startswith("ur") else "en")
     gender = "male" if str(gender).lower() == "male" else "female"
     return _VOICES.get((lang, gender), _DEFAULT)
 
