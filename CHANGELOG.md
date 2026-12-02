@@ -7,6 +7,50 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-12-02
 
+### SARA Friend redesign: voice-first companion screen (branch `feature/sara-friend-voice-ui`)
+
+The Friend window is now a voice-first companion with its own look (dark navy, indigo/purple, a little
+cyan; light theme supported). The main SARA dashboard is unchanged.
+
+- **Voice mode (default on every open):** large animated orb with real states (Ready, Listening,
+  Thinking, Speaking, Muted), a waveform under it, a live caption, Replay / Stop, and a "Conversation"
+  button that expands the full history (collapsed by default, with a message count). The caption shows
+  your words while you speak; SARA's reply appears **as her voice reaches it**: word-boundary events
+  from the browser voice, playback time for the neural fallback. Its chat bubble stays dimmed until the
+  voice has started. A slim "type instead" field stays available.
+- **Voice dock:** Hands-free, Mute mic, a large central mic (tap / hold to talk; still user-controlled),
+  Speaker, Camera.
+- **Text mode** (header Voice/Text dropdown with icons, keyboard-accessible): a messaging layout with
+  bubbles, quick prompts and an input with send and dictation. Switching to Text stops Friend's voice and
+  listening at once; the conversation history is kept; replies in Text mode are not spoken (Replay still works).
+- **Header:** SARA Friend branding, Online / Offline / Setup needed indicator, mode dropdown, existing
+  language selector, settings, and minimize / maximize / close on desktop. Minimize shrinks Friend to a
+  small floating pill and **keeps the audio session** (voice and Hands-free continue); maximize fills the screen.
+- **Mobile:** full screen with back button, touch targets of at least 44 px, bottom voice controls, safe-area padding,
+  icon-only mode switch on narrow phones; no horizontal scroll at 320-430 px. The cloud-mode notice no
+  longer covers Friend while it is open.
+- **Kept:** Gemini integration, voice fallback to the free neural voice, Urdu voices, assistant / globe
+  sound suppression and audio ownership, Hindi / English / Urdu / Hinglish, camera parking and restore
+  (now also from the dock's Camera button), memory and security controls. All element IDs used by the
+  existing logic are unchanged.
+- **Fixed while testing:** after a neural-voice fallback the caption code could throw and leave Friend
+  stuck in "Speaking" (index past the last sentence). In voice mode, buttons attached to a reply (e.g. "Open Maps", links) now
+  show under the caption instead of only inside the collapsed history. The silent tap-to-unlock utterance
+  now runs only on phones and tablets (desktop browsers don't need it).
+- **Correction to the previous entry (PR #8):** two older tests in `test_friend_camera_e2e.py`
+  (`test_interrupt_while_speaking_and_replay`, `test_voice_choice_by_language_and_mutes`) had been
+  failing on `main` since PR #8: their stub counted the silent unlock utterance as speech. That suite
+  was last run before that change, so PR #8 wrongly reported it as passing. The stub now ignores the
+  empty unlock utterance. Since Friend opens with the transcript collapsed, that file's `_open_friend`
+  helper now expands the conversation, and the theme test measures the window background (the input
+  is transparent inside its pill now).
+- **Screenshots:** `docs/screenshots/2026-12-02-sara-friend-voice-ui/` (desktop voice / conversation /
+  text-light / minimized; mobile voice dark + light, text, 320 px).
+- **Tests:** new `tests/e2e/test_friend_ui_e2e.py` (voice-first default, progressive transcript,
+  text-mode stop and history, muted state, mode-menu keyboard, offline indicator, minimize / maximize,
+  camera button, mobile layout at 320 / 390 / 430). Focused runs only (Chromium); WebKit and the full
+  regression suite were not run.
+
 ### SARA Friend voice: assistant soundscape silenced under Friend, Friend replies reliably spoken (branch `fix/sara-friend-voice-playback`)
 
 Live report after PR #7 (Gemini text working, `/friend/diagnose` `generate_ok: true`): the assistant's

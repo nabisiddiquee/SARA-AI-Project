@@ -4891,124 +4891,239 @@ def create_app() -> FastAPI:
       /* Both are hidden until opened, so the dashboard layout is unchanged.   */
       /* ===================================================================== */
       .friend-win {
-        --fr-bg: #070d19; --fr-surface: rgba(17, 27, 46, 0.85); --fr-surface-2: rgba(24, 37, 61, 0.95);
-        --fr-line: rgba(148, 163, 184, 0.18); --fr-text: #e8eef7; --fr-muted: #93a3b8;
-        --fr-accent: #f472b6; --fr-accent-2: #a78bfa;
-        --fr-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Nastaliq Urdu", Arial, sans-serif;
-        width: min(880px, calc(100vw - 32px)); height: min(740px, calc(100vh - 90px)); top: 70px; left: calc(50% - min(440px, 50vw - 16px));
-        background: radial-gradient(120% 70% at 50% -10%, rgba(244, 114, 182, 0.12), transparent 60%), var(--fr-bg) !important;
-        color: var(--fr-text); font-family: var(--fr-font); overflow: hidden;
+        --fr-bg: #0a1022; --fr-bg-2: #0e1630; --fr-surface: rgba(255, 255, 255, 0.045); --fr-surface-2: #141d3a; --fr-hover: rgba(255, 255, 255, 0.08);
+        --fr-line: rgba(148, 163, 214, 0.16); --fr-text: #e9ecf8; --fr-muted: #8f9bbd;
+        --fr-accent: #8b5cf6; --fr-accent-2: #6366f1; --fr-cyan: #22d3ee; --fr-ok: #34d399; --fr-warn: #fbbf24; --fr-bad: #f87171;
+        --fr-user: #4f46e5; --fr-shadow: 0 30px 80px rgba(2, 6, 23, 0.55);
+        --fr-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Nastaliq Urdu", Arial, sans-serif;
+        width: min(960px, calc(100vw - 48px)); height: min(760px, calc(100vh - 96px)); top: 72px; left: calc(50% - min(480px, 50vw - 24px));
+        background: radial-gradient(90% 55% at 50% 0%, rgba(99, 102, 241, 0.14), transparent 70%), var(--fr-bg) !important;
+        border: 1px solid var(--fr-line) !important; border-radius: 22px !important; box-shadow: var(--fr-shadow) !important;
+        color: var(--fr-text); font-family: var(--fr-font); overflow: hidden; display: flex; flex-direction: column;
       }
       :root[data-theme="light"] .friend-win {
-        --fr-bg: #f6f2fb; --fr-surface: rgba(255, 255, 255, 0.92); --fr-surface-2: #ffffff;
-        --fr-line: rgba(15, 23, 42, 0.12); --fr-text: #1e1b2e; --fr-muted: #5b5670; --fr-accent: #db2777; --fr-accent-2: #7c3aed;
+        --fr-bg: #f7f8fc; --fr-bg-2: #eef0f8; --fr-surface: rgba(15, 23, 42, 0.04); --fr-surface-2: #ffffff; --fr-hover: rgba(15, 23, 42, 0.07);
+        --fr-line: rgba(15, 23, 42, 0.11); --fr-text: #141a33; --fr-muted: #5d6582;
+        --fr-accent: #7c3aed; --fr-accent-2: #4f46e5; --fr-cyan: #0891b2; --fr-user: #4f46e5; --fr-shadow: 0 30px 70px rgba(15, 23, 42, 0.18);
+        background: radial-gradient(90% 55% at 50% 0%, rgba(99, 102, 241, 0.10), transparent 70%), var(--fr-bg) !important;
       }
       .friend-win button, .friend-win select, .friend-win input, .friend-win textarea { font-family: var(--fr-font); }
-      .fr-head { gap: 8px; cursor: move; }
-      .fr-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.2; }
-      .fr-title b { font-size: 15px; letter-spacing: 0.3px; color: var(--fr-text); }
-      .fr-title small { font-size: 11.5px; color: var(--fr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .friend-win :focus-visible { outline: 2px solid var(--fr-cyan); outline-offset: 2px; }
+      .friend-win svg { flex: 0 0 auto; }
+      .friend-win.fr-max { top: 12px !important; left: 12px !important; right: 12px !important; width: calc(100vw - 24px) !important; height: calc(100vh - 24px) !important; height: calc(100dvh - 24px) !important; }
+      /* header */
+      .fr-head { gap: 8px; cursor: move; padding: 10px 12px 10px 16px !important; border-bottom: 1px solid var(--fr-line); background: transparent !important; min-height: 60px; box-sizing: border-box; }
+      .fr-brand { position: relative; width: 30px; height: 30px; flex: 0 0 auto; border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 14px rgba(139, 92, 246, 0.45); }
+      .fr-brand i { position: absolute; inset: -3px; border-radius: 50%; border: 1px solid rgba(34, 211, 238, 0.45); }
+      .fr-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+      .fr-title b { font-size: 15px; font-weight: 650; letter-spacing: 0.1px; color: var(--fr-text); white-space: nowrap; }
+      .fr-title small { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--fr-muted); white-space: nowrap; overflow: hidden; }
+      .fr-sub { overflow: hidden; text-overflow: ellipsis; }
+      .fr-online { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+      .fr-online i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18); }
+      .fr-online[data-on="0"] i { background: var(--fr-bad); box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18); }
+      .fr-online[data-on="setup"] i { background: var(--fr-warn); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); }
+      .fr-online + .fr-sub::before { content: "·"; margin-right: 8px; }
       .cam-open #saraCloudNote { display: none !important; }
+      .fr-mode { position: relative; flex: 0 0 auto; }
+      .fr-mode-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--fr-line);
+        background: var(--fr-surface); color: var(--fr-text); font-size: 13px; font-weight: 550; cursor: pointer; }
+      .fr-mode-btn:hover { background: var(--fr-hover); }
+      .fr-mode-btn svg { width: 17px; height: 17px; }
+      .fr-mode-btn .fr-caret { width: 14px; height: 14px; color: var(--fr-muted); }
+      .fr-mode-ic { display: inline-grid; color: var(--fr-cyan); }
+      .friend-win[data-mode="voice"] .fr-ic-text, .friend-win[data-mode="text"] .fr-ic-voice { display: none; }
+      .fr-mode-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 8; width: 230px; padding: 6px; border-radius: 14px; border: 1px solid var(--fr-line);
+        background: var(--fr-surface-2); box-shadow: 0 18px 40px rgba(2, 6, 23, 0.4); }
+      .fr-mode-menu[hidden] { display: none; }
+      .fr-mode-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--fr-text); text-align: left; cursor: pointer; }
+      .fr-mode-menu button:hover, .fr-mode-menu button:focus-visible { background: var(--fr-hover); }
+      .fr-mode-menu button[aria-checked="true"] { background: rgba(99, 102, 241, 0.16); }
+      .fr-mode-menu svg { width: 18px; height: 18px; color: var(--fr-cyan); }
+      .fr-mode-menu span { display: flex; flex-direction: column; line-height: 1.3; }
+      .fr-mode-menu b { font-size: 13.5px; font-weight: 600; } .fr-mode-menu small { font-size: 11.5px; color: var(--fr-muted); }
       .friend-win .fr-lang { width: auto !important; flex: 0 0 auto; max-width: 104px; }
-      .fr-lang { height: 34px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; font-size: 13px; }
+      .fr-lang { height: 36px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; font-size: 13px; }
+      .fr-lang option { background: var(--fr-surface-2); color: var(--fr-text); }
       .fr-ibtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--fr-line);
-        background: var(--fr-surface); color: var(--fr-text); cursor: pointer; flex: 0 0 auto; }
-      .fr-ibtn svg { width: 19px; height: 19px; }
+        background: var(--fr-surface); color: var(--fr-text); cursor: pointer; flex: 0 0 auto; font-size: 20px; line-height: 1; }
+      .fr-ibtn:hover { background: var(--fr-hover); }
+      .fr-ibtn svg { width: 18px; height: 18px; }
       .fr-ibtn:disabled { opacity: 0.4; cursor: default; }
-      .fr-ibtn .fr-slash { display: none; }
-      .fr-ibtn[aria-pressed="true"] { border-color: #f87171; color: #f87171; }
-      .fr-ibtn[aria-pressed="true"] .fr-slash { display: inline; }
+      .fr-winbtns { display: inline-flex; gap: 2px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--fr-line); }
+      .fr-wb { border-color: transparent; background: transparent; color: var(--fr-muted); width: 32px; }
+      .fr-wb:hover { color: var(--fr-text); }
+      .friend-win .tw-x { color: var(--fr-muted); background: transparent; border: 0; width: 32px; height: 36px; }
+      .friend-win .tw-x:hover { color: var(--fr-bad); background: var(--fr-hover); }
       .fr-back { display: none; border: 0; background: none; }
-      .friend-win .tw-x { color: var(--fr-muted); }
-      .fr-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-      .fr-stage { flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 12px 16px 6px; }
-      .fr-orb { --s: 76px; position: relative; flex: 0 0 auto; width: var(--s); height: var(--s); border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer; }
+      /* minimized: a small floating pill; Friend keeps the audio (voice continues) */
+      .fr-mini { display: none; }
+      .friend-win.fr-minimized { top: auto !important; left: auto !important; right: 20px !important; bottom: 20px !important; width: 260px !important; height: auto !important; border-radius: 999px !important; }
+      .friend-win.fr-minimized > :not(.fr-mini) { display: none !important; }
+      .friend-win.fr-minimized .fr-mini { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 14px 8px 8px; border: 0; background: transparent; color: var(--fr-text); cursor: pointer; text-align: left; }
+      .fr-mini svg { width: 18px; height: 18px; color: var(--fr-muted); margin-left: auto; }
+      .fr-mini-orb { width: 38px; height: 38px; border-radius: 50%; flex: 0 0 auto; background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 16px rgba(139, 92, 246, 0.5); animation: frBreath 4s ease-in-out infinite; }
+      .friend-win[data-state="listening"] .fr-mini-orb { box-shadow: 0 0 18px rgba(34, 211, 238, 0.7); animation-duration: 1.2s; }
+      .friend-win[data-state="speaking"] .fr-mini-orb { animation-duration: .9s; }
+      .fr-mini-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+      .fr-mini-text b { font-size: 13.5px; } .fr-mini-text small { font-size: 12px; color: var(--fr-muted); }
+      /* body */
+      .fr-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .fr-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px 20px 8px; text-align: center; }
+      .fr-orb { --s: clamp(150px, 30vh, 232px); --lvl: 0; position: relative; flex: 0 0 auto; width: var(--s); height: var(--s); border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer;
+        transform: scale(calc(1 + var(--lvl) * 0.06)); transition: transform .12s ease-out; }
+      .fr-halo { position: absolute; inset: -18%; border-radius: 50%; pointer-events: none;
+        background: radial-gradient(circle, rgba(139, 92, 246, 0.30) 0%, rgba(99, 102, 241, 0.12) 42%, transparent 68%); opacity: calc(0.65 + var(--lvl) * 0.5); transition: opacity .2s; }
       .fr-ring { position: absolute; border-radius: 50%; pointer-events: none; }
-      .fr-ring.r1 { inset: 0; border: 1.5px solid transparent; border-top-color: var(--fr-accent); border-right-color: rgba(244, 114, 182, 0.25); animation: frSpin 5s linear infinite; }
-      .fr-ring.r2 { inset: 9%; border: 1px solid rgba(167, 139, 250, 0.45); animation: frPing 3.2s ease-out infinite; }
-      .fr-core { position: absolute; inset: 16%; border-radius: 50%;
-        background: radial-gradient(circle at 34% 28%, #fde2f3 0%, #f9a8d4 14%, #e879f9 36%, #7c3aed 64%, #1e1b4b 100%);
-        box-shadow: 0 0 26px rgba(232, 121, 249, 0.45), inset 0 -8px 18px rgba(0, 0, 0, 0.45); animation: frBreath 4s ease-in-out infinite; }
-      .fr-wave { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 3px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-      .fr-wave i { width: 3px; height: 30%; border-radius: 2px; background: #fff; animation: frWave .9s ease-in-out infinite; }
+      .fr-ring.r1 { inset: 0; border: 1.5px solid transparent; border-top-color: rgba(34, 211, 238, 0.85); border-right-color: rgba(139, 92, 246, 0.35); animation: frSpin 8s linear infinite; }
+      .fr-ring.r2 { inset: 7%; border: 1px solid rgba(165, 180, 252, 0.35); animation: frPing 3.6s ease-out infinite; }
+      .fr-core { position: absolute; inset: 13%; border-radius: 50%; overflow: hidden;
+        background: radial-gradient(circle at 34% 28%, #eef2ff 0%, #c7d2fe 10%, #a78bfa 30%, #6d28d9 58%, #1e1b4b 100%);
+        box-shadow: 0 0 40px rgba(139, 92, 246, 0.45), inset 0 -14px 30px rgba(2, 6, 23, 0.55); animation: frBreath 5s ease-in-out infinite; transition: filter .4s; }
+      .fr-core-glow { position: absolute; inset: -30%; background: conic-gradient(from 0deg, transparent 0deg, rgba(34, 211, 238, 0.35) 60deg, transparent 140deg, rgba(167, 139, 250, 0.35) 220deg, transparent 300deg);
+        animation: frSpin 9s linear infinite; mix-blend-mode: screen; opacity: .7; }
+      .fr-wave { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+      .fr-wave i { width: 4px; height: 22%; border-radius: 3px; background: rgba(255, 255, 255, 0.9); animation: frWave .9s ease-in-out infinite; }
       .fr-wave i:nth-child(2) { animation-delay: -.15s; } .fr-wave i:nth-child(3) { animation-delay: -.3s; } .fr-wave i:nth-child(4) { animation-delay: -.45s; } .fr-wave i:nth-child(5) { animation-delay: -.6s; }
-      .fr-orb[data-state="listening"] .fr-wave, .fr-orb[data-state="speaking"] .fr-wave { opacity: 1; }
-      .fr-orb[data-state="listening"] .fr-ring.r2 { animation-duration: 1.1s; border-color: #22d3ee; }
-      .fr-orb[data-state="listening"] .fr-core { filter: hue-rotate(-60deg) saturate(1.2); }
-      .fr-orb[data-state="thinking"] .fr-ring.r1 { animation-duration: 1s; }
-      .fr-orb[data-state="thinking"] .fr-core { filter: hue-rotate(40deg); }
-      .fr-orb[data-state="speaking"] .fr-core { animation-duration: 1.1s; }
+      .fr-orb[data-state="listening"] .fr-ring.r2 { animation-duration: 1.2s; border-color: rgba(34, 211, 238, 0.7); }
+      .fr-orb[data-state="listening"] .fr-core { filter: hue-rotate(-55deg) saturate(1.15); }
+      .fr-orb[data-state="listening"] .fr-halo { background: radial-gradient(circle, rgba(34, 211, 238, 0.28) 0%, rgba(34, 211, 238, 0.08) 45%, transparent 68%); }
+      .fr-orb[data-state="thinking"] .fr-ring.r1 { animation-duration: 1.1s; }
+      .fr-orb[data-state="thinking"] .fr-core-glow { animation-duration: 1.6s; opacity: 1; }
+      .fr-orb[data-state="speaking"] .fr-core { animation-duration: 1.4s; }
+      .fr-orb[data-muted="1"] .fr-core { filter: grayscale(.85) brightness(.75); }
+      .fr-orb[data-muted="1"] .fr-ring, .fr-orb[data-muted="1"] .fr-core-glow { animation-play-state: paused; opacity: .35; }
       @keyframes frSpin { to { transform: rotate(360deg); } }
-      @keyframes frPing { 0% { transform: scale(.92); opacity: .9; } 100% { transform: scale(1.3); opacity: 0; } }
-      @keyframes frBreath { 50% { transform: scale(1.05); } }
+      @keyframes frPing { 0% { transform: scale(.94); opacity: .9; } 100% { transform: scale(1.28); opacity: 0; } }
+      @keyframes frBreath { 50% { transform: scale(1.04); } }
       @keyframes frWave { 0%, 100% { transform: scaleY(.45); } 50% { transform: scaleY(1.3); } }
-      .fr-state { display: flex; flex-direction: column; min-width: 0; }
-      .fr-state b { font-size: 15px; color: var(--fr-text); }
-      .fr-state small { font-size: 12.5px; color: var(--fr-muted); }
-      .fr-msgs { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 8px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
-      .fr-empty { margin: auto 0; text-align: center; color: var(--fr-muted); font-size: 14px; padding: 8px; }
+      .fr-viz { display: flex; align-items: center; justify-content: center; gap: 3px; height: 34px; width: min(300px, 80%); }
+      .fr-viz i { flex: 1 1 0; max-width: 5px; min-height: 3px; height: 3px; border-radius: 3px; background: linear-gradient(180deg, var(--fr-cyan), var(--fr-accent)); opacity: .35; transition: height .09s linear, opacity .3s; }
+      .friend-win[data-state="listening"] .fr-viz i, .friend-win[data-state="speaking"] .fr-viz i { opacity: .95; }
+      .fr-state { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+      .fr-state b { font-size: 17px; font-weight: 650; color: var(--fr-text); letter-spacing: .1px; }
+      .fr-state small { font-size: 13px; color: var(--fr-muted); }
+      .fr-caption { width: min(620px, 100%); max-height: 7.2em; overflow-y: auto; padding: 0 6px; }
+      .fr-caption[hidden] { display: none; }
+      .fr-cap-who { display: block; font-size: 11px; font-weight: 650; letter-spacing: .9px; text-transform: uppercase; color: var(--fr-cyan); margin-bottom: 4px; }
+      .fr-caption p { margin: 0; font-size: 16.5px; line-height: 1.55; color: var(--fr-text); overflow-wrap: anywhere; }
+      .fr-caption p .fr-dim { color: var(--fr-muted); opacity: .0; }
+      .fr-caption[data-who="user"] p { color: var(--fr-muted); font-style: italic; }
+      .fr-caption p[dir="rtl"] { font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", var(--fr-font); line-height: 2; }
+      .fr-cap-acts { justify-content: center; margin-top: 0; }
+      .fr-cap-acts[hidden], .friend-win.fr-hist .fr-cap-acts { display: none; }
+      .fr-transport { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+      .fr-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-line);
+        background: var(--fr-surface); color: var(--fr-text); font-size: 12.5px; font-weight: 550; cursor: pointer; }
+      .fr-chip:hover:not(:disabled) { background: var(--fr-hover); }
+      .fr-chip svg { width: 15px; height: 15px; }
+      .fr-chip:disabled { opacity: .45; cursor: default; }
+      .fr-chip[hidden] { display: none; }
+      .fr-chip.fr-stop { border-color: rgba(248, 113, 113, 0.45); color: var(--fr-bad); }
+      .fr-chip[aria-expanded="true"] { border-color: var(--fr-accent-2); background: rgba(99, 102, 241, 0.16); }
+      .fr-count { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--fr-accent-2); color: #fff; font-size: 11px; line-height: 18px; }
+      .fr-count[hidden] { display: none; }
+      /* conversation */
+      .fr-msgs { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 20px 12px; display: flex; flex-direction: column; gap: 10px; }
+      .fr-empty { margin: auto 0; text-align: center; color: var(--fr-muted); font-size: 14px; padding: 8px; max-width: 520px; align-self: center; }
+      .fr-empty-orb { display: block; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a5b4fc 18%, #8b5cf6 50%, #312e81 100%); box-shadow: 0 0 26px rgba(139, 92, 246, 0.45); }
       .fr-empty b { color: var(--fr-text); }
       .fr-empty[hidden] { display: none; }
       .fr-small { font-size: 12px; color: var(--fr-muted); margin: 4px 0; }
-      .fr-msg { max-width: 86%; display: flex; flex-direction: column; }
+      .fr-msg { max-width: min(78%, 640px); display: flex; flex-direction: column; }
       .fr-msg.user { align-self: flex-end; align-items: flex-end; }
       .fr-msg.sara { align-self: flex-start; align-items: flex-start; }
-      .fr-bubble { padding: 10px 14px; border-radius: 18px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
-      .fr-msg.user .fr-bubble { background: linear-gradient(135deg, #db2777, #7c3aed); color: #fff; border-bottom-right-radius: 6px; }
+      .fr-bubble { padding: 10px 14px; border-radius: 18px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; transition: opacity .25s; }
+      .fr-msg.user .fr-bubble { background: var(--fr-user); color: #fff; border-bottom-right-radius: 6px; }
       .fr-msg.sara .fr-bubble { background: var(--fr-surface-2); border: 1px solid var(--fr-line); color: var(--fr-text); border-bottom-left-radius: 6px; white-space: normal; }
+      .fr-msg.sara.fr-wait .fr-bubble { opacity: .35; }
       .fr-msg.err .fr-bubble { border-color: rgba(248, 113, 113, 0.5); }
       .fr-bubble p { margin: 0 0 6px; } .fr-bubble p:last-child { margin: 0; }
       .fr-bubble[dir="rtl"], .fr-bubble.rtl { text-align: right; font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", var(--fr-font); line-height: 2; font-size: 16px; }
-      .fr-meta { font-size: 11px; color: var(--fr-muted); margin: 2px 6px 0; }
+      .fr-meta { font-size: 11px; color: var(--fr-muted); margin: 3px 6px 0; }
       .fr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-      .fr-actions button, .fr-actions a { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-accent); background: transparent; color: var(--fr-accent); font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+      .fr-actions button, .fr-actions a { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--fr-accent-2); background: transparent; color: var(--fr-text); font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
       .fr-typing { display: inline-flex; gap: 5px; padding: 3px 0; }
       .fr-typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--fr-muted); animation: frDot 1.2s ease-in-out infinite; }
       .fr-typing i:nth-child(2) { animation-delay: .15s; } .fr-typing i:nth-child(3) { animation-delay: .3s; }
       @keyframes frDot { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
-      .fr-quick { flex: 0 0 auto; display: flex; gap: 8px; padding: 6px 16px; overflow-x: auto; scrollbar-width: none; }
+      .fr-quick { flex: 0 0 auto; display: flex; gap: 8px; padding: 6px 20px; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
       .fr-quick::-webkit-scrollbar { display: none; }
-      .fr-quick button { flex: 0 0 auto; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13.5px; cursor: pointer; white-space: nowrap; }
-      .fr-ctrls { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 16px; }
-      .fr-tog { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; }
-      .fr-tog[aria-pressed="true"] { background: var(--fr-accent); border-color: var(--fr-accent); color: #fff; }
-      .fr-confirm { margin: 4px 16px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--fr-accent); background: var(--fr-surface-2); }
+      .fr-quick button { flex: 0 0 auto; min-height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 13px; cursor: pointer; white-space: nowrap; }
+      .fr-quick button:hover { background: var(--fr-hover); }
+      .fr-confirm { margin: 4px 20px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--fr-accent-2); background: var(--fr-surface-2); }
       .fr-confirm[hidden] { display: none; }
       .fr-confirm p { margin: 0 0 8px; font-size: 14px; }
       .fr-confirm div { display: flex; gap: 8px; }
       .fr-confirm button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
-      .fr-confirm .fr-yes { background: var(--fr-accent); border-color: var(--fr-accent); color: #fff; }
-      .fr-bar { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 16px 14px; border-top: 1px solid var(--fr-line); }
-      .fr-bar textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 120px; resize: none; box-sizing: border-box; padding: 11px 14px; border-radius: 22px;
-        border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); font-size: 15px; line-height: 1.35; outline: none; }
-      .fr-bar textarea:focus { border-color: var(--fr-accent); }
-      .fr-send { flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
-      .fr-send svg { width: 19px; height: 19px; }
-      .fr-mic { flex: 0 0 60px; width: 60px; height: 60px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; touch-action: none;
-        background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; box-shadow: 0 8px 24px rgba(236, 72, 153, 0.35); }
-      .fr-mic svg { width: 26px; height: 26px; }
-      .fr-mic[aria-pressed="true"] { animation: frMicPulse 1.2s ease-out infinite; background: linear-gradient(135deg, #06b6d4, #3b82f6); }
-      @keyframes frMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6); } 100% { box-shadow: 0 0 0 18px rgba(34, 211, 238, 0); } }
-      .fr-settings { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--fr-bg); }
+      .fr-confirm .fr-yes { background: var(--fr-accent-2); border-color: var(--fr-accent-2); color: #fff; }
+      /* voice dock */
+      .fr-ctrls { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px 6px; }
+      .fr-cbtn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 64px; min-height: 58px; padding: 4px 0; border: 0; border-radius: 14px; background: transparent; color: var(--fr-text); font-size: 11.5px; cursor: pointer; }
+      .fr-cbtn svg { box-sizing: content-box; width: 20px; height: 20px; padding: 11px; border-radius: 50%; background: var(--fr-surface); border: 1px solid var(--fr-line); transition: background .2s, border-color .2s, color .2s; }
+      .fr-cbtn:hover svg { background: var(--fr-hover); }
+      .fr-cbtn span { color: var(--fr-muted); white-space: nowrap; }
+      .fr-cbtn .fr-slash { display: none; }
+      .fr-cbtn[aria-pressed="true"] .fr-slash { display: inline; }
+      #frMicMute[aria-pressed="true"] svg, #frSpkMute[aria-pressed="true"] svg { color: var(--fr-bad); border-color: rgba(248, 113, 113, 0.5); background: rgba(248, 113, 113, 0.1); }
+      #frSpkMute[aria-pressed="true"] .fr-spk-on { display: none; }
+      #frHands[aria-pressed="true"] svg { color: #fff; background: var(--fr-accent-2); border-color: var(--fr-accent-2); }
+      .fr-mic { flex: 0 0 auto; width: 76px; height: 76px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; touch-action: none; margin: 0 4px;
+        background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #fff; box-shadow: 0 10px 30px rgba(99, 102, 241, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25); transition: transform .15s; }
+      .fr-mic:hover { transform: translateY(-1px); }
+      .fr-mic svg { width: 30px; height: 30px; }
+      .fr-mic[aria-pressed="true"] { animation: frMicPulse 1.2s ease-out infinite; background: linear-gradient(145deg, #0891b2, #22d3ee); }
+      @keyframes frMicPulse { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); } 100% { box-shadow: 0 0 0 20px rgba(34, 211, 238, 0); } }
+      /* input bar */
+      .fr-bar { flex: 0 0 auto; display: flex; align-items: flex-end; gap: 8px; margin: 6px 20px 16px; padding: 6px; border: 1px solid var(--fr-line); border-radius: 26px; background: var(--fr-surface); }
+      .fr-bar:focus-within { border-color: rgba(99, 102, 241, 0.6); }
+      .fr-bar textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 120px; resize: none; box-sizing: border-box; padding: 10px 10px 10px 12px; border: 0; background: transparent; color: var(--fr-text); font-size: 15px; line-height: 1.35; outline: none; }
+      .friend-win .fr-bar textarea, .friend-win .fr-bar textarea:focus { border: 0 !important; box-shadow: none !important; outline: none !important; background: transparent !important; }
+      .fr-bar textarea::placeholder { color: var(--fr-muted); }
+      /* The dashboard's cloud notice would cover Friend's controls while it is open. */
+      body:has(#friendWin:not([hidden]):not(.fr-minimized)) #saraCloudNote { display: none !important; }
+      .fr-send, .fr-tmic { flex: 0 0 40px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 0; cursor: pointer; }
+      .fr-send { background: var(--fr-accent-2); color: #fff; }
+      .fr-tmic { background: transparent; color: var(--fr-muted); }
+      .fr-tmic:hover { color: var(--fr-text); background: var(--fr-hover); }
+      .fr-tmic[aria-pressed="true"] { color: var(--fr-cyan); }
+      .fr-send svg, .fr-tmic svg { width: 19px; height: 19px; }
+      /* VOICE mode: orb first; transcript collapsed until "Conversation" is opened; slim type-instead bar */
+      .friend-win[data-mode="voice"] .fr-msgs { display: none; }
+      .friend-win[data-mode="voice"] .fr-tmic { display: none; }
+      .friend-win[data-mode="voice"] .fr-bar { margin: 4px auto 14px; width: min(520px, calc(100% - 40px)); box-sizing: border-box; border-radius: 22px; padding: 3px 4px; background: transparent; }
+      .friend-win[data-mode="voice"] .fr-bar textarea { min-height: 36px; padding: 8px 10px 8px 12px; font-size: 14px; }
+      .friend-win[data-mode="voice"] .fr-send { width: 36px; height: 36px; flex-basis: 36px; }
+      .friend-win[data-mode="voice"].fr-hist .fr-stage { flex: 0 0 auto; padding-top: 10px; gap: 6px; }
+      .friend-win[data-mode="voice"].fr-hist .fr-orb { --s: clamp(84px, 14vh, 120px); }
+      .friend-win[data-mode="voice"].fr-hist .fr-viz, .friend-win[data-mode="voice"].fr-hist .fr-caption { display: none; }
+      .friend-win[data-mode="voice"].fr-hist .fr-msgs { display: flex; border-top: 1px solid var(--fr-line); }
+      .friend-win[data-mode="voice"] .fr-quick { padding-top: 0; }
+      .friend-win[data-mode="voice"]:not(.fr-fresh):not(.fr-hist) .fr-quick { display: none; }
+      /* TEXT mode: classic messaging */
+      .friend-win[data-mode="text"] .fr-stage, .friend-win[data-mode="text"] .fr-ctrls { display: none; }
+      /* settings */
+      .fr-settings { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; background: var(--fr-bg); }
       .fr-settings[hidden] { display: none; }
-      .fr-set-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--fr-line); }
-      .fr-set-body { flex: 1; overflow-y: auto; padding: 8px 16px 20px; }
-      .fr-set-body h4 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--fr-muted); }
+      .fr-set-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--fr-line); }
+      .fr-set-body { flex: 1; overflow-y: auto; padding: 8px 20px 24px; max-width: 640px; width: 100%; box-sizing: border-box; align-self: center; }
+      .fr-set-body h4 { margin: 18px 0 8px; font-size: 11.5px; letter-spacing: .9px; text-transform: uppercase; color: var(--fr-muted); }
       .fr-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
-      .fr-row select { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 8px; }
+      .fr-row select { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface-2); color: var(--fr-text); padding: 0 8px; }
       .fr-row input[type=range] { flex: 1; accent-color: var(--fr-accent); }
       .fr-mem-modes { display: grid; gap: 6px; font-size: 14px; }
       .fr-mem-modes label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
-      .fr-mem-modes input { width: 18px !important; height: 18px !important; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; }
+      .fr-mem-modes input { width: 18px !important; height: 18px !important; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; accent-color: var(--fr-accent); }
       .fr-mem-add { display: flex; gap: 8px; margin: 8px 0; }
-      .fr-mem-add input { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 10px; }
+      .fr-mem-add input { flex: 1; min-width: 0; min-height: 40px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface-2); color: var(--fr-text); padding: 0 10px; }
       .fr-mem-add button, .fr-set-actions button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); cursor: pointer; }
       .fr-mem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
       .fr-mem-list li { display: flex; gap: 6px; }
-      .fr-mem-list input { flex: 1; min-width: 0; min-height: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-text); padding: 0 10px; }
-      .fr-mem-list button { min-width: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: #f87171; cursor: pointer; }
+      .fr-mem-list input { flex: 1; min-width: 0; min-height: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface-2); color: var(--fr-text); padding: 0 10px; }
+      .fr-mem-list button { min-width: 38px; border-radius: 10px; border: 1px solid var(--fr-line); background: var(--fr-surface); color: var(--fr-bad); cursor: pointer; }
       .fr-set-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-      .fr-set-actions button { color: #f87171; }
+      .fr-set-actions button { color: var(--fr-bad); }
 
       /* --- Camera workspace ---------------------------------------------- */
       .cam-backdrop:not([hidden]) { position: fixed; inset: 0; z-index: 1075; background: rgba(2, 6, 15, 0.72); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
@@ -5084,16 +5199,39 @@ def create_app() -> FastAPI:
           border-radius: 0 !important; border: 0 !important; transform: none !important; animation: none;
           padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box;
         }
-        .friend-win .fr-head { min-height: 56px; padding-top: max(6px, env(safe-area-inset-top)) !important; cursor: default; }
+        .friend-win.fr-minimized { inset: auto 12px calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px) auto !important; width: min(260px, calc(100vw - 24px)) !important; height: auto !important; border-radius: 999px !important; border: 1px solid var(--fr-line) !important; padding: 0 !important; }
+        .friend-win .fr-head { min-height: 58px; gap: 6px; padding: max(6px, env(safe-area-inset-top)) 8px 6px 4px !important; cursor: default; }
         .friend-win .fr-back { display: inline-grid; }
-        .friend-win .tw-x { display: none; }
-        .friend-win .fr-ibtn, .friend-win .fr-lang { min-width: 44px; height: 44px; }
-        .friend-win .fr-orb { --s: 64px; }
+        .friend-win .fr-brand, .friend-win .fr-winbtns { display: none; }
+        .friend-win .fr-ibtn, .friend-win .fr-lang, .friend-win .fr-mode-btn { min-width: 44px; height: 44px; }
+        .friend-win .fr-lang { max-width: 82px; padding: 0 4px; }
+        .friend-win .fr-sub { display: none; }
+        .friend-win .fr-orb { --s: clamp(140px, 34vh, 210px); }
+        .friend-win .fr-stage { padding: 10px 16px 4px; }
+        .friend-win .fr-ctrls { gap: 4px; padding: 8px 8px 4px; }
+        .friend-win .fr-cbtn { width: 58px; }
+        .friend-win .fr-mic { width: 72px; height: 72px; }
+        .friend-win .fr-bar { margin: 4px 12px 10px; }
+        .friend-win[data-mode="voice"] .fr-bar { width: calc(100% - 24px); margin: 2px 12px 10px; }
         .friend-win .fr-bar textarea { font-size: 16px !important; }
-        .friend-win .fr-quick button, .friend-win .fr-tog { min-height: 44px; }
+        .friend-win .fr-send, .friend-win[data-mode="voice"] .fr-send, .friend-win .fr-tmic { width: 44px; height: 44px; flex-basis: 44px; }
+        .friend-win .fr-msgs { padding: 12px 12px 10px; }
+        .friend-win .fr-msg { max-width: 88%; }
+        .friend-win .fr-quick { padding: 6px 12px; justify-content: flex-start; }
+        .friend-win .fr-quick button, .friend-win .fr-chip { min-height: 40px; }
+        .friend-win .fr-mode-menu { right: -44px; }
         .cam-ws, .cam-ws.max { inset: 0; top: 0; left: 0; transform: none; width: 100vw; height: 100vh; height: var(--m-vvh, 100dvh); border-radius: 0; border: 0; }
         .cam-ws .cw-head { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
         .cw-pip { right: 12px; bottom: calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px); width: 150px; }
+      }
+      @media (max-width: 420px) {
+        .friend-win .fr-mode-label, .friend-win .fr-mode-btn .fr-caret { display: none; }
+        .friend-win .fr-mode-btn { padding: 0; justify-content: center; width: 44px; }
+      }
+      @media (max-width: 374px) {
+        .friend-win .fr-cbtn { width: 50px; } .friend-win .fr-cbtn span { display: none; }
+        .friend-win .fr-mic { width: 66px; height: 66px; }
+        .friend-win .fr-lang { max-width: 70px; }
       }
       @media (orientation: landscape) and (max-width: 1000px) and (max-height: 500px) {
         .cam-ws { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -5102,10 +5240,15 @@ def create_app() -> FastAPI:
         .cam-ws .cw-stage { grid-column: 1; grid-row: 2 / 4; }
         .cam-ws .cw-controls { grid-column: 2; grid-row: 2; flex-direction: column; gap: 6px; padding: 6px max(8px, env(safe-area-inset-right)) 6px 8px; border-top: 0; border-left: 1px solid var(--cw-line); }
         .cam-ws .cw-foot { grid-column: 2; grid-row: 3; flex-direction: column; padding: 4px 8px; }
-        .friend-win .fr-stage { display: none; }
+        .friend-win[data-mode="voice"] .fr-stage { flex-direction: row; flex-wrap: wrap; gap: 8px 14px; padding: 6px 12px; }
+        .friend-win .fr-orb { --s: 84px; }
+        .friend-win .fr-viz, .friend-win .fr-cbtn span { display: none; }
+        .friend-win .fr-cbtn { min-height: 46px; width: 48px; }
+        .friend-win .fr-mic { width: 56px; height: 56px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .fr-ring, .fr-core, .fr-wave i, .fr-mic[aria-pressed="true"], .cw-live[data-on="1"] i { animation: none !important; }
+        .fr-ring, .fr-core, .fr-core-glow, .fr-wave i, .fr-mini-orb, .fr-mic[aria-pressed="true"], .cw-live[data-on="1"] i { animation: none !important; }
+        .fr-orb, .fr-viz i { transition: none !important; }
       }
       @media (prefers-reduced-motion: reduce) {
         .m-orb::before, .m-orb-ring, .m-orb-core, .m-orb-core::before, .m-orb-wave i, .m-typing i, .m-mic.on, .m-chat-mic.on, .m-sheet { animation: none !important; }
@@ -5609,53 +5752,84 @@ def create_app() -> FastAPI:
 
     <!-- SARA Friend: conversational AI companion (Gemini). Phone: full screen;
          desktop: a window like Maps. The server keeps no conversation. -->
-    <section class="tool-win friend-win" id="friendWin" hidden aria-label="SARA Friend" tabindex="-1">
+    <section class="tool-win friend-win" id="friendWin" hidden aria-label="SARA Friend" tabindex="-1" data-mode="voice">
       <header class="tw-head fr-head">
-        <button type="button" class="fr-ibtn fr-back" id="frBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <span class="fr-title"><b>SARA Friend</b><small id="frSub">AI companion</small></span>
+        <button type="button" class="fr-ibtn fr-back" id="frBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <span class="fr-brand" aria-hidden="true"><i></i></span>
+        <span class="fr-title"><b>SARA Friend</b><small><span class="fr-online" id="frOnline" data-on="1"><i></i><span id="frOnlineText">Online</span></span><span class="fr-sub" id="frSub">AI companion</span></small></span>
+        <div class="fr-mode" id="frModeWrap">
+          <button type="button" class="fr-mode-btn" id="frModeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="frModeMenu" title="Voice or text mode">
+            <span class="fr-mode-ic fr-ic-voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></span>
+            <span class="fr-mode-ic fr-ic-text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+            <span class="fr-mode-label" id="frModeLabel">Voice</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="fr-caret"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="fr-mode-menu" id="frModeMenu" role="menu" aria-label="Friend mode" hidden>
+            <button type="button" role="menuitemradio" aria-checked="true" data-mode="voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span><b>Voice mode</b><small>Talk hands-on with SARA</small></span></button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-mode="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span><b>Text mode</b><small>Chat by typing, no voice</small></span></button>
+          </div>
+        </div>
         <select id="frLang" class="fr-lang" aria-label="Reply language">
           <option value="auto">Auto</option><option value="en">English</option><option value="hi">हिंदी</option><option value="ur">اردو</option>
         </select>
-        <button type="button" class="fr-ibtn" id="frSetBtn" aria-label="Friend settings" aria-expanded="false" aria-controls="frSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
-        <button type="button" class="tw-x" data-close title="Close" aria-label="Close SARA Friend">×</button>
+        <button type="button" class="fr-ibtn" id="frSetBtn" aria-label="Friend settings" aria-expanded="false" aria-controls="frSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.32.22.66.22 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        <span class="fr-winbtns">
+          <button type="button" class="fr-ibtn fr-wb" id="frMin" aria-label="Minimize SARA Friend" title="Minimize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button type="button" class="fr-ibtn fr-wb" id="frMax" aria-label="Maximize SARA Friend" aria-pressed="false" title="Maximize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+          <button type="button" class="fr-ibtn fr-wb tw-x" data-close title="Close" aria-label="Close SARA Friend"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </span>
       </header>
+      <button type="button" class="fr-mini" id="frMiniBar" aria-label="Restore SARA Friend" hidden>
+        <span class="fr-mini-orb" aria-hidden="true"></span><span class="fr-mini-text"><b>SARA Friend</b><small id="frMiniState">Ready</small></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+      </button>
       <div class="fr-body">
         <div class="fr-stage">
           <button type="button" class="fr-orb" id="frOrb" data-state="idle" aria-label="Talk to SARA">
-            <span class="fr-ring r1"></span><span class="fr-ring r2"></span><span class="fr-core"></span>
+            <span class="fr-halo" aria-hidden="true"></span>
+            <span class="fr-ring r1"></span><span class="fr-ring r2"></span><span class="fr-core"><span class="fr-core-glow"></span></span>
             <span class="fr-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           </button>
-          <div class="fr-state"><b id="frState" aria-live="polite">Ready to chat</b><small id="frHint">Tap the mic or type a message</small></div>
+          <div class="fr-viz" id="frViz" aria-hidden="true"></div>
+          <div class="fr-state"><b id="frState" aria-live="polite">Ready</b><small id="frHint">Tap the mic and start talking</small></div>
+          <div class="fr-caption" id="frCaption" aria-live="polite" hidden><span class="fr-cap-who" id="frCapWho">SARA</span><p id="frCapText" dir="auto"></p></div>
+          <div class="fr-actions fr-cap-acts" id="frCapActs" hidden></div>
+          <div class="fr-transport">
+            <button type="button" class="fr-chip" id="frReplay" aria-label="Replay last answer" title="Replay last answer" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg><span>Replay</span></button>
+            <button type="button" class="fr-chip fr-stop" id="frStop" aria-label="Stop conversation" title="Stop" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
+            <button type="button" class="fr-chip" id="frHist" aria-expanded="false" aria-controls="frMsgs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Conversation</span><b class="fr-count" id="frCount" hidden>0</b></button>
+          </div>
         </div>
         <div class="fr-msgs" id="frMsgs" role="log" aria-live="polite" aria-label="Conversation with SARA Friend">
           <div class="fr-empty" id="frEmpty">
+            <span class="fr-empty-orb" aria-hidden="true"></span>
             <p><b>Hi! Main SARA hoon, aapki AI friend.</b> Baat karein, kahani sunein, shayari, jokes, games, ya trip plan karein.</p>
             <p class="fr-small">I'm an AI companion: I can chat and help, but I'm not a person.</p>
           </div>
         </div>
         <div class="fr-quick" id="frQuick" role="group" aria-label="Quick options">
-          <button type="button" data-say="story">📖 Stories</button>
-          <button type="button" data-say="music">🎵 Music</button>
-          <button type="button" data-say="joke">😄 Jokes</button>
-          <button type="button" data-say="shayari">✒️ Shayari</button>
-          <button type="button" data-say="travel">🧭 Travel</button>
-          <button type="button" data-say="game">🎲 Games</button>
-        </div>
-        <div class="fr-ctrls" role="group" aria-label="Voice controls">
-          <button type="button" class="fr-tog" id="frHands" aria-pressed="false" title="Hands-free: keep listening after each reply">Hands-free</button>
-          <button type="button" class="fr-ibtn" id="frMicMute" aria-pressed="false" aria-label="Mute microphone" title="Mute microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/><path class="fr-slash" d="M3 3l18 18"/></svg></button>
-          <button type="button" class="fr-ibtn" id="frSpkMute" aria-pressed="false" aria-label="Mute SARA's voice" title="Mute SARA's voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="fr-slash" d="M3 3l18 18"/></svg></button>
-          <button type="button" class="fr-ibtn" id="frReplay" aria-label="Replay last answer" title="Replay last answer" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
-          <button type="button" class="fr-ibtn" id="frStop" aria-label="Stop conversation" title="Stop" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+          <button type="button" data-say="story">Stories</button>
+          <button type="button" data-say="music">Music</button>
+          <button type="button" data-say="joke">Jokes</button>
+          <button type="button" data-say="shayari">Shayari</button>
+          <button type="button" data-say="travel">Travel</button>
+          <button type="button" data-say="game">Games</button>
         </div>
         <div class="fr-confirm" id="frConfirm" hidden role="alertdialog" aria-labelledby="frConfirmText">
           <p id="frConfirmText"></p>
           <div><button type="button" class="fr-yes" id="frYes">Haan / Yes</button><button type="button" id="frNo">Nahi / No</button></div>
         </div>
+        <div class="fr-ctrls" role="group" aria-label="Voice controls">
+          <button type="button" class="fr-cbtn" id="frHands" aria-pressed="false" title="Hands-free: keep listening after each reply"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg><span>Hands-free</span></button>
+          <button type="button" class="fr-cbtn" id="frMicMute" aria-pressed="false" aria-label="Mute microphone" title="Mute microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/><path class="fr-slash" d="M3 3l18 18"/></svg><span>Mute mic</span></button>
+          <button type="button" class="fr-mic" id="frMic" aria-label="Talk: tap to speak, hold to push-to-talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
+          <button type="button" class="fr-cbtn" id="frSpkMute" aria-pressed="false" aria-label="Mute SARA's voice" title="Mute SARA's voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"/><path class="fr-spk-on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="fr-slash" d="M3 3l18 18"/></svg><span>Speaker</span></button>
+          <button type="button" class="fr-cbtn" id="frCam" aria-label="Open camera" title="Open camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span>Camera</span></button>
+        </div>
         <form class="fr-bar" id="frForm" autocomplete="off">
           <textarea id="frInput" rows="1" maxlength="2000" dir="auto" placeholder="Message SARA…" aria-label="Message SARA Friend" enterkeyhint="send"></textarea>
-          <button type="submit" class="fr-send" id="frSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-          <button type="button" class="fr-mic" id="frMic" aria-label="Talk: tap to speak, hold to push-to-talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
+          <button type="button" class="fr-tmic" id="frMicText" aria-label="Talk to SARA" title="Talk to SARA"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/></svg></button>
+          <button type="submit" class="fr-send" id="frSend" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </form>
       </div>
       <div class="fr-settings" id="frSettings" hidden role="dialog" aria-label="SARA Friend settings">
@@ -12068,6 +12242,9 @@ def create_app() -> FastAPI:
         let memMode = store("saraFriendMemMode") || "session";
         let handsFree = false, rec = null, recBusy = false, state = "idle", lastReply = null, idleTimer = null, silent = 0;
         let pendingTool = null, confirmFn = null, speakToken = 0, rearmT = null, convo = 0;
+        let mode = "voice";                                // "voice" (orb first, replies spoken) | "text" (messaging, silent)
+        const capBox = $("frCaption"), capText = $("frCapText"), capWho = $("frCapWho"), histBtn = $("frHist"), countEl = $("frCount");
+        const vizEl = $("frViz"), micText = $("frMicText"), modeBtn = $("frModeBtn"), modeMenu = $("frModeMenu");
         const tw = toolWin("friendWin", "friendBtn", () => onOpen());
         const origClose = tw.close;
         tw.close = () => { stopConversation(); origClose(); };
@@ -12083,6 +12260,7 @@ def create_app() -> FastAPI:
           if (!win.hidden) { claimAudio(); requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; }); return; }
           if (win.dataset.parked) { claimAudio(); return; }      // camera in front: Friend keeps the audio
           stopConversation();                                    // 💖 toggle, ✕, Escape, back, tab switch
+          win.classList.remove("fr-minimized", "fr-max", "fr-hist"); $("frMiniBar").hidden = true; closeModeMenu();
           if (window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
         }).observe(win, { attributes: true, attributeFilter: ["hidden"] });
         window.saraAudio.register("friend", { suspend() { stopConversation(); } });
@@ -12146,30 +12324,44 @@ def create_app() -> FastAPI:
           if (sl === "ur") b.classList.add("rtl");
           if (m.role === "user" || !window.saraMd) b.textContent = m.text; else b.innerHTML = window.saraMd(m.text);
           wrap.append(b);
-          if (m.actions && m.actions.length) {
-            const row = document.createElement("div"); row.className = "fr-actions";
-            m.actions.forEach(a => {
-              const el = a.url ? document.createElement("a") : document.createElement("button");
-              el.textContent = a.label;
-              if (a.url) { el.href = a.url; el.target = "_blank"; el.rel = "noopener noreferrer"; }
-              else { el.type = "button"; el.addEventListener("click", () => runAction(a.action, a.label)); }
-              row.append(el);
-            });
-            wrap.append(row);
-          }
+          if (m.actions && m.actions.length) { const row = document.createElement("div"); row.className = "fr-actions"; fillActions(row, m.actions); wrap.append(row); }
           const meta = document.createElement("div"); meta.className = "fr-meta";
           meta.textContent = (m.role === "user" ? "You" : "SARA") + " · " + new Date(m.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
           wrap.append(meta);
           return wrap;
         }
-        function renderAll() { msgs.querySelectorAll(".fr-msg").forEach(n => n.remove()); empty.hidden = log.length > 0; log.forEach(m => msgs.append(bubble(m))); msgs.scrollTop = msgs.scrollHeight; }
+        function fillActions(row, actions) {
+          row.textContent = "";
+          actions.forEach(a => {
+            const el = a.url ? document.createElement("a") : document.createElement("button");
+            el.textContent = a.label;
+            if (a.url) { el.href = a.url; el.target = "_blank"; el.rel = "noopener noreferrer"; }
+            else { el.type = "button"; el.addEventListener("click", () => runAction(a.action, a.label)); }
+            row.append(el);
+          });
+        }
+        function paintCount() {
+          win.classList.toggle("fr-fresh", log.length === 0);
+          countEl.textContent = String(log.length); countEl.hidden = !log.length || win.classList.contains("fr-hist");
+        }
+        function renderAll() { msgs.querySelectorAll(".fr-msg").forEach(n => n.remove()); empty.hidden = log.length > 0; log.forEach(m => msgs.append(bubble(m))); msgs.scrollTop = msgs.scrollHeight; paintCount(); }
         function push(role, text, extra) {
           const m = Object.assign({ role, text: String(text || "").slice(0, 6000), t: Date.now() }, extra || {});
           log.push(m); if (log.length > 60) log.shift();
           sset(sessionStorage, "saraFriendChat", log.map(x => ({ role: x.role, text: x.text, t: x.t, err: x.err })));
           empty.hidden = true; typing(false);
-          msgs.append(bubble(m)); msgs.scrollTop = msgs.scrollHeight;
+          const el = bubble(m);
+          // Voice mode: SARA's words appear once her voice has started (the bubble waits, dimmed).
+          if (role === "sara" && !extra?.err && mode === "voice" && extra?.voiced) { el.classList.add("fr-wait"); pendingEl = el; }
+          msgs.append(el); msgs.scrollTop = msgs.scrollHeight;
           if (role === "sara" && !extra?.err) { lastReply = m.text; replayBtn.disabled = false; }
+          // Voice mode: the latest reply's buttons (Open Maps, links…) sit under the caption.
+          const acts = $("frCapActs");
+          if (role === "sara" && m.actions && m.actions.length) { fillActions(acts, m.actions); acts.hidden = false; }
+          else { acts.hidden = true; acts.textContent = ""; }
+          if (role === "user") caption("user", m.text);
+          else if (extra?.err || mode === "text" || !extra?.voiced) caption("sara", m.text, true);
+          paintCount();
           return m;
         }
         let typingEl = null;
@@ -12177,12 +12369,19 @@ def create_app() -> FastAPI:
           if (on && !typingEl) { typingEl = document.createElement("div"); typingEl.className = "fr-msg sara typing"; typingEl.innerHTML = '<div class="fr-bubble"><span class="fr-typing"><i></i><i></i><i></i></span></div>'; msgs.append(typingEl); msgs.scrollTop = msgs.scrollHeight; }
           else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
         }
-        const STATES = { idle: ["Ready to chat", "Tap the mic or type a message"], listening: ["Listening…", "Speak now · tap to stop"],
-                         thinking: ["Thinking…", "SARA is writing a reply"], speaking: ["Speaking…", "Tap the orb or mic to interrupt"] };
+        const STATES = { idle: ["Ready", "Tap the mic and start talking"], listening: ["Listening…", "Speak now · tap to stop"],
+                         thinking: ["Thinking…", "SARA is preparing a reply"], speaking: ["Speaking…", "Tap the orb or mic to interrupt"] };
+        const spkOff = () => spkMute.getAttribute("aria-pressed") === "true", micOff = () => micMute.getAttribute("aria-pressed") === "true";
         function setState(s) {
-          state = s; orb.dataset.state = s;
-          stateEl.textContent = STATES[s][0]; hintEl.textContent = STATES[s][1];
-          micBtn.setAttribute("aria-pressed", String(s === "listening"));
+          state = s; orb.dataset.state = s; win.dataset.state = s;
+          const muted = s === "idle" && (spkOff() || micOff());
+          orb.dataset.muted = muted ? "1" : "0";
+          stateEl.textContent = muted ? "Muted" : STATES[s][0];
+          hintEl.textContent = muted ? (spkOff() && micOff() ? "Microphone and speaker are off" : spkOff() ? "Speaker is off: replies are shown as text" : "Microphone is off: type, or unmute the mic")
+                                     : mode === "text" && s === "idle" ? "Text mode: SARA replies in chat" : STATES[s][1];
+          $("frMiniState").textContent = stateEl.textContent;
+          micBtn.setAttribute("aria-pressed", String(s === "listening")); micText.setAttribute("aria-pressed", String(s === "listening"));
+          viz(s === "listening" || s === "speaking" ? s : null);
           stopBtn.hidden = !(s !== "idle" || handsFree);
           // Compact Friend controls on the camera screen follow the same state.
           const chip = document.getElementById("cwFriend"), cm = document.getElementById("cwMic");
@@ -12203,6 +12402,102 @@ def create_app() -> FastAPI:
           return sl === "ur" ? null : (voices().find(v => /^en/i.test(v.lang)) || null);
         }
         const plain = (t) => String(t).replace(/```[\\s\\S]*?```/g, " ").replace(/[*_`#>~]+/g, "").replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, "$1").replace(/https?:\\/\\/\\S+/g, "").replace(/[\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\uFE0F]/gu, "").replace(/\\s+/g, " ").trim();
+        // ---- live caption: what you say while listening, then SARA's words as her voice reaches them
+        let pendingEl = null;
+        const cap = { pieces: [], offs: [], full: "", shown: 0, cur: 0, timer: null, nb: 0 };
+        const willSpeak = () => mode === "voice" && !spkOff();
+        function capPaint(text, who) {
+          capBox.hidden = false; capBox.dataset.who = who; capWho.textContent = who === "user" ? "You" : "SARA";
+          capText.textContent = text; capText.dir = scriptLang(text) === "ur" ? "rtl" : "auto";
+          capBox.scrollTop = capBox.scrollHeight;
+        }
+        function caption(who, text, full) {
+          if (who === "sara" && !full) return;
+          capStop(); capPaint(who === "sara" ? plain(text) : String(text || ""), who);
+        }
+        function unwait() { if (pendingEl) { pendingEl.classList.remove("fr-wait"); pendingEl = null; } }
+        function capBegin(pieces) {
+          cap.pieces = pieces; cap.offs = []; let o = 0;
+          pieces.forEach(pc => { cap.offs.push(o); o += pc.length + 1; });
+          cap.full = pieces.join(" "); cap.shown = 0; cap.cur = 0; cap.nb = 0;
+          capPaint("", "sara"); capBox.hidden = true;     // appears with the first spoken words
+          capText.dir = scriptLang(cap.full) === "ur" ? "rtl" : "auto";
+        }
+        function capPiece(i) { cap.cur = i; }
+        function capTo(n, i, rel) {
+          const whole = i == null || !cap.pieces[i];
+          let abs = n === Infinity ? (whole ? cap.full.length : cap.offs[i] + cap.pieces[i].length) : (rel ? (cap.offs[cap.cur] || 0) + n : n);
+          abs = Math.min(cap.full.length, Math.max(cap.shown, Math.round(abs)));
+          if (abs === cap.shown) return;
+          // Never cut a word in half.
+          const sp = cap.full.indexOf(" ", abs);
+          cap.shown = abs >= cap.full.length || sp < 0 ? cap.full.length : (cap.full[abs - 1] === " " ? abs : sp);
+          capBox.hidden = false; capText.textContent = cap.full.slice(0, cap.shown); capBox.scrollTop = capBox.scrollHeight;
+        }
+        function capRun(rate) {                    // estimate (~15 chars/s); word-boundary events correct it
+          unwait(); capStop();
+          const t0 = performance.now(), base = cap.offs[cap.cur] || 0, end = base + (cap.pieces[cap.cur] || "").length;
+          cap.timer = setInterval(() => capTo(Math.min(end, base + ((performance.now() - t0) / 1000) * 15 * (rate || 1))), 120);
+        }
+        function capStop() { clearInterval(cap.timer); cap.timer = null; }
+        function capNeural() { unwait(); capStop(); cap.nb = cap.offs[cap.cur] || 0; }
+        function capFrac(f) { capTo(cap.nb + f * (cap.full.length - cap.nb)); }
+        function revealAll(text) {
+          capStop(); unwait();
+          if (text && mode === "voice") capPaint(plain(text), "sara");
+        }
+
+        // ---- waveform: lively bars while listening / speaking (motion only, no audio is read)
+        const bars = [];
+        for (let i = 0; i < 32; i++) { const b = document.createElement("i"); vizEl.append(b); bars.push(b); }
+        const lv = bars.map(() => 0);
+        let vizKind = null, vizRaf = 0, vizT = 0;
+        const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        function viz(kind) {
+          vizKind = kind;
+          if (kind && !vizRaf && !calm) vizRaf = requestAnimationFrame(vizStep);
+          if (!kind) { bars.forEach(b => { b.style.height = ""; }); orb.style.setProperty("--lvl", "0"); }
+        }
+        function vizStep(t) {
+          vizRaf = 0;
+          if (!vizKind || win.hidden || document.hidden) return;
+          vizT = t / 1000;
+          const speak = vizKind === "speaking";
+          // Syllable-like energy: a slow envelope times faster flutter, louder in the middle bars.
+          const env = speak ? 0.55 + 0.45 * Math.abs(Math.sin(vizT * 3.1) * Math.sin(vizT * 1.7 + 1)) : 0.25 + 0.35 * Math.abs(Math.sin(vizT * 2.3));
+          let sum = 0;
+          for (let i = 0; i < bars.length; i++) {
+            const mid = 1 - Math.abs(i - (bars.length - 1) / 2) / (bars.length / 2);
+            const target = env * (0.25 + 0.75 * mid) * (0.55 + 0.45 * Math.random());
+            lv[i] += (target - lv[i]) * 0.35; sum += lv[i];
+            bars[i].style.height = Math.max(3, Math.round(lv[i] * 32)) + "px";
+          }
+          orb.style.setProperty("--lvl", (sum / bars.length).toFixed(3));
+          vizRaf = requestAnimationFrame(vizStep);
+        }
+
+        // ---- mode: Voice (default) or Text
+        function closeModeMenu() { modeMenu.hidden = true; modeBtn.setAttribute("aria-expanded", "false"); }
+        function setMode(m) {
+          m = m === "text" ? "text" : "voice";
+          const was = mode; mode = m;
+          win.dataset.mode = m; $("frModeLabel").textContent = m === "text" ? "Text" : "Voice";
+          modeMenu.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.mode === m)));
+          closeModeMenu();
+          if (m === "text" && was !== "text") {
+            stopConversation();                         // voice playback and listening stop at once
+            win.classList.remove("fr-hist");
+            requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
+            if (!window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus({ preventScroll: true }), 30);
+          }
+          paintCount(); setState(state);
+        }
+        function paintOnline() {
+          const el = $("frOnline"), on = navigator.onLine !== false;
+          el.dataset.on = !on ? "0" : cfg.enabled ? "1" : "setup";
+          $("frOnlineText").textContent = !on ? "Offline" : cfg.enabled ? "Online" : "Setup needed";
+        }
+
         // Sentence-sized pieces: Chrome stops long utterances (~15 s) without an "end"
         // event, and short pieces let a fallback carry on from where speech failed.
         function chunks(text, max) {
@@ -12227,7 +12522,9 @@ def create_app() -> FastAPI:
         function unlockVoice() {
           if (unlocked) return;
           unlocked = true;
-          try { if (synth && !synth.speaking && !synth.pending) { const u = new SpeechSynthesisUtterance(""); u.volume = 0; synth.speak(u); } } catch (e) {}
+          // Only phones/tablets need this (desktop browsers allow speech once the page has been used).
+          const touch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+          try { if (touch && synth && !synth.speaking && !synth.pending) { const u = new SpeechSynthesisUtterance(""); u.volume = 0; synth.speak(u); } } catch (e) {}
           try { voiceAudio = voiceAudio || new Audio(); voiceAudio.src = SILENT_WAV; const p = voiceAudio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
         }
         function blocked() {
@@ -12241,13 +12538,14 @@ def create_app() -> FastAPI:
         function sayBrowser(piece, v, token) {
           return new Promise((resolve) => {
             let started = false, done = false;
-            const finish = (r) => { if (done) return; done = true; clearTimeout(noStart); clearTimeout(maxT); window.__frUtter = null; resolve(r); };
+            const finish = (r) => { if (done) return; done = true; clearTimeout(noStart); clearTimeout(maxT); capStop(); window.__frUtter = null; resolve(r); };
             const u = new SpeechSynthesisUtterance(piece);
             window.__frUtter = u;                    // keep a reference: Chrome drops events of collected utterances
             if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
             else if (scriptLang(piece) === "hi") u.lang = "hi-IN";
             u.rate = parseFloat(store("saraFriendRate") || "1") || 1;
-            u.onstart = () => { started = true; window.__frSpoke = (window.__frSpoke || 0) + 1; };
+            u.onstart = () => { started = true; window.__frSpoke = (window.__frSpoke || 0) + 1; capRun(u.rate); };
+            u.onboundary = (e) => { if (e && e.name !== "sentence") capTo((e.charIndex || 0) + (e.charLength || 0), null, true); };
             u.onend = () => finish(token === speakToken ? "ok" : "stopped");
             u.onerror = (e) => {
               const err = e && e.error;
@@ -12280,20 +12578,21 @@ def create_app() -> FastAPI:
           const url = URL.createObjectURL(blob);
           try {
             return await new Promise((resolve) => {
-              const end = (r) => { a.onended = a.onerror = a.onpause = null; resolve(r); };
+              const end = (r) => { a.onended = a.onerror = a.onpause = a.ontimeupdate = null; resolve(r); };
+              a.ontimeupdate = () => { if (a.duration > 0 && isFinite(a.duration)) capFrac(a.currentTime / a.duration); };
               a.onended = () => end("ok"); a.onerror = () => end("failed");
               a.onpause = () => { if (!a.ended) end("stopped"); };
               a.src = url;
               const p = a.play();
-              if (p && p.then) p.then(() => { window.__frSpoke = (window.__frSpoke || 0) + 1; },
+              if (p && p.then) p.then(() => { window.__frSpoke = (window.__frSpoke || 0) + 1; capNeural(); },
                                        (e) => end(e && e.name === "NotAllowedError" ? "blocked" : "failed"));
             });
           } finally { try { URL.revokeObjectURL(url); } catch (e) {} }
         }
         async function speak(text, userTap) {
           const token = ++speakToken;
-          if (spkMute.getAttribute("aria-pressed") === "true" || !text) return false;
-          if (!window.saraAudio.owns("friend")) return false;     // closed meanwhile: stay quiet
+          if (spkMute.getAttribute("aria-pressed") === "true" || !text || (mode === "text" && !userTap)) { revealAll(text); return false; }
+          if (!window.saraAudio.owns("friend")) { revealAll(text); return false; }     // closed meanwhile: stay quiet
           if (userTap) unlockVoice();
           stopListening(true);                                     // never listen while speaking
           clearTimeout(rearmT);
@@ -12303,20 +12602,24 @@ def create_app() -> FastAPI:
           // Browser voice when one fits the language; otherwise straight to the free neural voice.
           let useBrowser = !!synth && !(scriptLang(text) === "ur" && !v);
           const pieces = chunks(plain(text).slice(0, 3000), useBrowser ? 220 : 600);
-          if (!pieces.length) return false;
+          if (!pieces.length) { revealAll(text); return false; }
+          capBegin(pieces, text);
           setState("speaking");
           let outcome = "ok";
           for (let i = 0; i < pieces.length; i++) {
             if (token !== speakToken || !window.saraAudio.owns("friend")) { outcome = "stopped"; break; }
+            capPiece(i);
             let r = useBrowser ? await sayBrowser(pieces[i], v, token) : "failed";
             if (r === "failed") {
               // Browser speech didn't start: the rest goes through the neural voice.
               if (useBrowser) { useBrowser = false; window.__frFallback = (window.__frFallback || 0) + 1; }
-              r = await sayNeural(useBrowser ? pieces[i] : pieces.slice(i).join(" ").slice(0, 3000), token);
+              r = await sayNeural(pieces.slice(i).join(" ").slice(0, 3000), token);
               if (r === "ok") { i = pieces.length; }
             }
             if (r !== "ok") { outcome = r; break; }
+            capTo(Infinity, i);
           }
+          revealAll(text);
           if (token !== speakToken) return false;                  // interrupted: whoever stopped us set the state
           setState("idle");
           if (outcome === "blocked") blocked();
@@ -12360,6 +12663,7 @@ def create_app() -> FastAPI:
               if (r.isFinal) { said += r[0].transcript; gotFinal = true; } else interim += r[0].transcript;
             }
             input.placeholder = interim || said || "…";
+            caption("user", (said + " " + interim).trim() || "…");
           };
           rec.onerror = (e) => {
             if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -12422,7 +12726,7 @@ def create_app() -> FastAPI:
             const reply = r === "ok" ? (scriptLang(text) === "en" && lang !== "hi" ? "Got it, I'll remember that." : "Theek hai, yaad rakh liya.")
               : r === "sensitive" ? "Main passwords, PIN, keys ya exact location yaad nahi rakhti. · I don't store passwords, PINs, keys or exact locations."
               : "Memory band hai. Settings mein memory on karein. · Memory is off; turn it on in settings.";
-            push("sara", reply); if (opts.voice || handsFree) await afterReply(reply); return;
+            push("sara", reply, { voiced: (opts.voice || handsFree) && willSpeak() }); if (opts.voice || handsFree) await afterReply(reply); return;
           }
           // Camera commands are handled right here, in the browser.
           const camOp = window.saraCam && window.saraCam.intent(text);
@@ -12445,7 +12749,7 @@ def create_app() -> FastAPI:
           if (!j) { setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); return; }
           if (j.status === "action" && j.action) { await runAction(j.action, text); return; }
           const actions = (j.suggest || []).map(s => ({ label: s.label, action: s }));
-          push("sara", j.text || "…", { err: !j.ok, actions });
+          push("sara", j.text || "…", { err: !j.ok, actions, voiced: !!j.ok && willSpeak() });
           await afterReply(j.text, !j.ok);
         }
         async function afterReply(text, isErr) {
@@ -12465,7 +12769,7 @@ def create_app() -> FastAPI:
         async function runAction(a, text) {
           if (!a) return;
           const hi = scriptLang(text) === "hi" || (lang !== "en" && /\\b(karo|kholo|chalao|sunao|dikhao|batao|hai)\\b/i.test(text || ""));
-          const reply = async (t, extra) => { push("sara", t, extra); await afterReply(t); };
+          const reply = async (t, extra) => { push("sara", t, Object.assign({ voiced: willSpeak() }, extra)); await afterReply(t); };
           const askFirst = (q) => new Promise((resolve) => {
             const box = $("frConfirm"); $("frConfirmText").textContent = q; box.hidden = false;
             win.style.zIndex = String(++toolWin.z);          // a tool window opened earlier must not cover the question
@@ -12514,6 +12818,8 @@ def create_app() -> FastAPI:
         // ---- wiring
         async function onOpen() {
           claimAudio();
+          setMode("voice");                               // Friend always opens voice-first
+          capBox.hidden = true; win.classList.remove("fr-hist"); histBtn.setAttribute("aria-expanded", "false");
           setState("idle");
           renderAll(); renderMem(); voicesUi();
           $("frLang").value = lang;
@@ -12522,6 +12828,7 @@ def create_app() -> FastAPI:
             ? "AI: Google Gemini (" + (cfg.model || "") + ", free tier). Limit: " + (cfg.daily_limit || "no") + " messages/day on this server."
             : "Gemini isn't configured on this server yet (GEMINI_API_KEY). Tools and camera still work.";
           $("frSub").textContent = cfg.enabled ? "AI companion · Gemini" : "AI companion · setup needed";
+          paintOnline();
           if (!window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus({ preventScroll: true }), 50);
         }
         function voicesUi() {
@@ -12544,10 +12851,37 @@ def create_app() -> FastAPI:
         micBtn.addEventListener("pointerup", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
         micBtn.addEventListener("pointerleave", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
         micBtn.addEventListener("click", (e) => { if (held) { e.preventDefault(); return; } interruptOrTalk(); });
+        micText.addEventListener("click", () => { unlockVoice(); interruptOrTalk(); });
+        modeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const open = modeMenu.hidden; modeMenu.hidden = !open; modeBtn.setAttribute("aria-expanded", String(open));
+          if (open) (modeMenu.querySelector('[aria-checked="true"]') || modeMenu.querySelector("button")).focus();
+        });
+        modeMenu.addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) { setMode(b.dataset.mode); modeBtn.focus(); } });
+        modeMenu.addEventListener("keydown", (e) => {
+          const items = [...modeMenu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+          if (e.key === "Escape") { e.stopPropagation(); closeModeMenu(); modeBtn.focus(); }
+          else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+        });
+        document.addEventListener("pointerdown", (e) => { if (!modeMenu.hidden && !e.target.closest("#frModeWrap")) closeModeMenu(); });
+        histBtn.addEventListener("click", () => {
+          const on = !win.classList.contains("fr-hist");
+          win.classList.toggle("fr-hist", on); histBtn.setAttribute("aria-expanded", String(on)); paintCount();
+          if (on) requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
+        });
+        $("frCam").addEventListener("click", () => { unlockVoice(); runAction({ type: "camera", op: "open" }, lang === "en" ? "open the camera" : "camera kholo"); });
+        $("frMin").addEventListener("click", () => { closeModeMenu(); win.classList.add("fr-minimized"); $("frMiniBar").hidden = false; $("frMiniBar").focus(); });
+        $("frMiniBar").addEventListener("click", () => { win.classList.remove("fr-minimized"); $("frMiniBar").hidden = true; win.style.zIndex = String(++toolWin.z); });
+        $("frMax").addEventListener("click", () => {
+          const on = !win.classList.contains("fr-max");
+          win.classList.toggle("fr-max", on); $("frMax").setAttribute("aria-pressed", String(on));
+          $("frMax").title = on ? "Restore size" : "Maximize"; $("frMax").setAttribute("aria-label", on ? "Restore SARA Friend size" : "Maximize SARA Friend");
+        });
+        window.addEventListener("online", paintOnline); window.addEventListener("offline", paintOnline);
         orb.addEventListener("click", () => { unlockVoice(); interruptOrTalk(); });
         handsBtn.addEventListener("click", () => setHands(!handsFree));
-        micMute.addEventListener("click", () => { const on = micMute.getAttribute("aria-pressed") !== "true"; micMute.setAttribute("aria-pressed", String(on)); if (on) { stopListening(true); if (state === "listening") setState("idle"); } });
-        spkMute.addEventListener("click", () => { const on = spkMute.getAttribute("aria-pressed") !== "true"; spkMute.setAttribute("aria-pressed", String(on)); if (on) stopSpeaking(); });
+        micMute.addEventListener("click", () => { const on = micMute.getAttribute("aria-pressed") !== "true"; micMute.setAttribute("aria-pressed", String(on)); if (on) { stopListening(true); if (state === "listening") setState("idle"); } setState(state); });
+        spkMute.addEventListener("click", () => { const on = spkMute.getAttribute("aria-pressed") !== "true"; spkMute.setAttribute("aria-pressed", String(on)); if (on) stopSpeaking(); setState(state); });
         replayBtn.addEventListener("click", () => { if (lastReply) speak(lastReply, true); });
         stopBtn.addEventListener("click", stopConversation);
         $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { unlockVoice(); const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
@@ -12574,7 +12908,8 @@ def create_app() -> FastAPI:
         return { open: () => tw.open(), close: () => tw.close(), dismiss, send, listenOnce: () => { unlockVoice(); return listen(); }, stop: stopConversation,
                  syncAudio: claimAudio,
                  get isOpen() { return !win.hidden; }, get active() { return isActive(); },
-                 get state() { return state; }, get handsFree() { return handsFree; } };
+                 get state() { return state; }, get handsFree() { return handsFree; },
+                 get mode() { return mode; }, setMode };
       })();
       window.friendBox = friendBox;
 

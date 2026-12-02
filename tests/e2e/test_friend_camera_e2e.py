@@ -72,7 +72,8 @@ window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; 
 window.__spoken = []; window.__cancels = 0;
 const VOICES = %VOICES%;
 Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
-  speak(u) { window.__events.push('speak'); window.__spoken.push({ text: u.text, lang: u.voice ? u.voice.lang : '', rate: u.rate });
+  speak(u) { if (!u.text) return;   // Friend's silent tap-to-unlock utterance (phones), not speech
+             window.__events.push('speak'); window.__spoken.push({ text: u.text, lang: u.voice ? u.voice.lang : '', rate: u.rate });
              window.__utter = u; if (window.__listening) window.__events.push('OVERLAP');
              if (window.__autoFinish !== false) setTimeout(() => { if (window.__utter === u) { window.__utter = null; u.onend && u.onend(); } }, 150); },
   cancel() { window.__cancels++; const u = window.__utter; window.__utter = null; if (u && u.onend) u.onend(); },
@@ -123,6 +124,8 @@ def _open_friend(page):
     else:
         page.evaluate("window.friendBox.open()")
     page.wait_for_selector("#friendWin:not([hidden])")
+    # Friend opens voice-first with the transcript collapsed; these tests read the chat, so expand it.
+    page.click("#frHist")
     # SARA's own welcome greeting may have spoken on page load: measure Friend only.
     page.evaluate("window.__events = []; window.__spoken = []; window.__cancels = 0")
 
@@ -432,7 +435,8 @@ def test_friend_follows_theme(browser, base_url, auth_state, theme):
     page = _friend_page(browser, base_url, auth_state, theme=theme)
     _open_friend(page)
     bg = page.evaluate("getComputedStyle(friendWin).backgroundColor + '|' + getComputedStyle(friendWin).backgroundImage")
-    lum = page.evaluate("(() => { const m = getComputedStyle(document.querySelector('#frInput')).backgroundColor.match(/[\\d.]+/g); return (+m[0] + +m[1] + +m[2]) / 3; })()")
+    # The window's own background (the message field is transparent inside its pill since the redesign).
+    lum = page.evaluate("(() => { const m = getComputedStyle(friendWin).backgroundColor.match(/[\\d.]+/g); return (+m[0] + +m[1] + +m[2]) / 3; })()")
     page.context.close()
     assert (lum > 200) if theme == "light" else (lum < 80), (theme, lum, bg)
 
