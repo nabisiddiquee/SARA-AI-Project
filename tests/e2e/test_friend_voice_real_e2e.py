@@ -86,8 +86,11 @@ def _open_friend(page):
 
 
 def _send(page, text):
-    page.fill("#frInput", text)
-    page.press("#frInput", "Enter")
+    if page.locator("#frInput").is_visible():
+        page.fill("#frInput", text)
+        page.press("#frInput", "Enter")
+    else:                                       # Voice mode has no text field: same send path as speech
+        page.evaluate("t => void friendBox.send(t)", text)
 
 
 def _only_chromium(browser):
@@ -154,29 +157,62 @@ def test_friend_gemini_reply_is_spoken_by_real_engine(browser, base_url, auth_st
     page.wait_for_function(FRIEND_SPEAKING, timeout=15000)
     r = page.evaluate("""({ shown: [...document.querySelectorAll('#frMsgs .fr-msg.sara')].pop().textContent,
                             utt: window.__utt.filter(u => u.text.includes('Hello friend')),
-                            fallback: window.__frFallback || 0, state: friendBox.state })""")
+                            fallback: window.__frFallback || 0, state: friendBox.state, diag: {...window.__frVoiceDiag} })""")
     page.context.close()
     assert "Hello friend, how are you today?" in r["shown"]          # displayed in the chat
-    # Spoken: by the browser voice when this machine has one, otherwise by the neural fallback.
-    assert (r["utt"] and r["utt"][0]["start"]) or r["fallback"] >= 1, r
+    # Spoken by SARA's neural voice: real bytes from /tts, a real <audio> that played.
+    assert r["diag"]["engine"] == "neural" and r["diag"]["tts_status"] == 200 and r["diag"]["bytes"] > 1000, r
+    assert r["fallback"] == 0 and not r["utt"], r
 
 
-def test_friend_falls_back_to_free_neural_voice_and_is_not_blocked(browser, base_url, auth_state):
-    """Browser speech that never starts: Friend's reply plays through /tts, and the
-    assistant's ownership guards (which only watch the assistant's own elements) leave it alone."""
+def test_friend_neural_voice_is_not_blocked_by_assistant_guards(browser, base_url, auth_state):
+    """Friend's reply plays through the free neural /tts (Friend pace, Hindi voice for Hindi), and
+    the assistant's ownership guards (which only watch the assistant's own elements) leave it alone."""
     _only_chromium(browser)
-    page = _voice_page(browser, base_url, auth_state, init=DEAD_SYNTH, reply="यह रही एक छोटी सी कहानी।")
+    page = _voice_page(browser, base_url, auth_state, reply="यह रही एक छोटी सी कहानी।")
     tts = []
     page.on("request", lambda req: tts.append(req.url) if "/tts?" in req.url else None)
     _open_friend(page)
     _send(page, "hindi kahani")
-    page.wait_for_function(f"window.__frFallback >= 1 && window.__audios.some({PLAYING})", timeout=15000)
+    page.wait_for_function(f"friendBox.state === 'speaking' && window.__audios.some({PLAYING})", timeout=15000)
     page.evaluate("stopSpeaking()")                          # the assistant's own stop must not touch Friend
     page.wait_for_timeout(300)
     r = page.evaluate(f"""({{ playing: window.__audios.filter({PLAYING}).length, mode: saraAudio.mode, state: friendBox.state }})""")
     page.context.close()
     assert r["playing"] == 1 and r["mode"] == "FRIEND_MODE" and r["state"] == "speaking", r
-    assert any("lang=hi" in u for u in tts), tts             # Hindi reply -> Hindi neural voice
+    assert any("lang=hi" in u and "style=friend" in u for u in tts), tts   # Hindi reply -> Hindi voice, Friend pace
+
+
+def test_browser_voice_takes_over_when_neural_voice_is_down(browser, base_url, auth_state):
+    _only_chromium(browser)
+    page = _voice_page(browser, base_url, auth_state)
+    page.context.route("**/tts?*", lambda r: r.fulfill(status=503, body=""))
+    _open_friend(page)
+    _send(page, "hi")
+    page.wait_for_function("window.__frFallback >= 1", timeout=15000)
+    page.wait_for_function("friendBox.state === 'idle'", timeout=20000)
+    r = page.evaluate("({ utt: window.__utt.map(u => [u.start, u.error]), diag: {...window.__frVoiceDiag} })")
+    page.context.close()
+    if not any(s for s, _ in r["utt"]):
+        pytest.skip("no browser voice engine on this machine")
+    assert r["diag"]["engine"] == "browser" and r["diag"]["tts_status"] == 503, r
+
+
+def test_never_shows_speaking_when_no_audio_plays(browser, base_url, auth_state):
+    """Neural voice down AND browser speech silent: no fake "Speaking", a sanitized error, Replay."""
+    _only_chromium(browser)
+    page = _voice_page(browser, base_url, auth_state, init=DEAD_SYNTH)
+    page.context.route("**/tts?*", lambda r: r.fulfill(status=503, body=""))
+    page.evaluate("window.__states = []; new MutationObserver(() => __states.push(frOrb.dataset.state)).observe(frOrb, { attributes: true, attributeFilter: ['data-state'] })")
+    _open_friend(page)
+    _send(page, "hi")
+    page.wait_for_function("(window.__frVoiceFailed || 0) >= 1", timeout=20000)
+    r = page.evaluate("""({ states: [...new Set(__states)], err: [...document.querySelectorAll('#frMsgs .fr-msg.err')].map(m => m.textContent).join(' '),
+                            hint: frHint.textContent, replay: !frReplay.disabled && !frReplay.hidden, diag: {...window.__frVoiceDiag} })""")
+    page.context.close()
+    assert "speaking" not in r["states"], r
+    assert "online voice" in r["err"] and "503" in r["err"] and "Replay" in r["err"], r
+    assert r["replay"] is True and r["diag"]["error"] == "tts:503", r
 
 
 def test_blocked_playback_shows_a_clear_error(browser, base_url, auth_state):
@@ -191,7 +227,7 @@ HTMLMediaElement.prototype.play = function () { if (String(this.src).startsWith(
     r = page.evaluate("""({ err: [...document.querySelectorAll('#frMsgs .fr-msg.err')].map(m => m.textContent).join(' '),
                             state: friendBox.state })""")
     page.context.close()
-    assert "blocked SARA's voice" in r["err"] and "Replay" in r["err"], r
+    assert "browser blocked sound" in r["err"] and "Replay" in r["err"], r
     assert r["state"] == "idle", r
 
 
@@ -199,7 +235,9 @@ def test_friend_mic_and_voice_never_overlap_and_handsfree_resumes(browser, base_
     _only_chromium(browser)
     page = _voice_page(browser, base_url, auth_state, init=DEAD_SYNTH)   # neural voice: a 4 s real <audio>
     _open_friend(page)
+    page.click("#frMoreBtn")                                 # Hands-free lives in the options menu
     page.click("#frHands")                                   # Hands-free on: SARA starts listening
+    page.keyboard.press("Escape")
     page.wait_for_function("window.__listening === true")
     page.evaluate("window.__rec.say('kaise ho')")
     page.wait_for_function(f"window.__audios.some({PLAYING})", timeout=15000)
