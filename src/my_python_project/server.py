@@ -8967,10 +8967,11 @@ def create_app() -> FastAPI:
         }
       }
       // Safety net: whatever race produced it, assistant voice never plays while another owner has the speaker.
-      document.addEventListener("play", (e) => {
-        const a = e.target;
-        if (a && voiceAudios.has(a) && !saraAudio.owns("assistant")) { try { a.pause(); } catch (err) {} }
-      }, true);
+      // On the element itself: a new Audio() is not in the document, so its media events never reach document.
+      function guardVoice(a) {
+        a.addEventListener("play", () => { if (!saraAudio.owns("assistant")) { try { a.pause(); } catch (err) {} window.__voiceBlocked = (window.__voiceBlocked || 0) + 1; } });
+        a.addEventListener("playing", () => { if (!saraAudio.owns("assistant")) { try { a.pause(); } catch (err) {} } });
+      }
       async function speakNeural(text, lang, gender, tok) {
         const url = `/tts?text=${encodeURIComponent(text)}&lang=${lang}&gender=${gender}`;
         const ctl = new AbortController();
@@ -8985,6 +8986,7 @@ def create_app() -> FastAPI:
         if (tok !== undefined && !saraAudio.valid("assistant", tok)) return;   // SARA Friend took over: stay quiet
         stopSpeaking();
         const audio = new Audio(URL.createObjectURL(blob));
+        guardVoice(audio);
         voiceAudios.add(audio);
         currentAudio = audio;
         await aiVisual.attachAudio(audio);  // wave follows the real voice (may wait for the AudioContext)
@@ -12065,7 +12067,7 @@ def create_app() -> FastAPI:
         let lang = store("saraFriendLang") || "auto";
         let memMode = store("saraFriendMemMode") || "session";
         let handsFree = false, rec = null, recBusy = false, state = "idle", lastReply = null, idleTimer = null, silent = 0;
-        let pendingTool = null, confirmFn = null, speakToken = 0;
+        let pendingTool = null, confirmFn = null, speakToken = 0, rearmT = null, convo = 0;
         const tw = toolWin("friendWin", "friendBtn", () => onOpen());
         const origClose = tw.close;
         tw.close = () => { stopConversation(); origClose(); };
@@ -12190,35 +12192,144 @@ def create_app() -> FastAPI:
 
         // ---- speech output (browser TTS; Hinglish/Roman Urdu use a Hindi voice, Urdu script an Urdu voice)
         const voices = () => (synth ? synth.getVoices() : []);
+        // Hinglish / Roman Urdu (Latin letters) is read best by a Hindi voice: 2+ common Hindi words.
+        const isDesi = (text) => scriptLang(text) === "en" && (String(text).match(/\\b(hai|hain|kya|nahi|nahin|aap|mujhe|mera|meri|tum|karo|sunao|acha|accha|theek|yaar|shukriya|janab|bohat|bahut|kahani|ek|ke|ki|ka|ko|se|mein|aur|tha|thi|gaya|gayi|paas|hoon|hun|raha|rahi|kuch|koi|bhi|wala|wali|kaise|kyun|jab|tab|phir|abhi|dil|zindagi)\\b/gi) || []).length >= 2;
         function voiceFor(text) {
           const sl = scriptLang(text);
-          // Hinglish / Roman Urdu (Latin letters) is read best by a Hindi voice: 2+ common Hindi words.
-          const latinDesi = sl === "en" && (String(text).match(/\\b(hai|hain|kya|nahi|nahin|aap|mujhe|mera|meri|tum|karo|sunao|acha|accha|theek|yaar|shukriya|janab|bohat|bahut|kahani|ek|ke|ki|ka|ko|se|mein|aur|tha|thi|gaya|gayi|paas|hoon|hun|raha|rahi|kuch|koi|bhi|wala|wali|kaise|kyun|jab|tab|phir|abhi|dil|zindagi)\\b/gi) || []).length >= 2;
-          const want = sl === "ur" ? ["ur"] : (sl === "hi" || latinDesi) ? ["hi"] : ["en-in", "en"];
+          const want = sl === "ur" ? ["ur"] : (sl === "hi" || isDesi(text)) ? ["hi"] : ["en-in", "en"];
           const chosen = voices().find(v => v.voiceURI === store("saraFriendVoice"));
           if (chosen && want.some(w => chosen.lang.toLowerCase().startsWith(w))) return chosen;
           for (const w of want) { const v = voices().find(v => v.lang.toLowerCase().replace("_", "-").startsWith(w)); if (v) return v; }
           return sl === "ur" ? null : (voices().find(v => /^en/i.test(v.lang)) || null);
         }
-        const plain = (t) => String(t).replace(/```[\\s\\S]*?```/g, " ").replace(/[*_`#>~]+/g, "").replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, "$1").replace(/https?:\\/\\/\\S+/g, "").replace(/\\s+/g, " ").trim();
-        function speak(text) {
+        const plain = (t) => String(t).replace(/```[\\s\\S]*?```/g, " ").replace(/[*_`#>~]+/g, "").replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, "$1").replace(/https?:\\/\\/\\S+/g, "").replace(/[\\u{1F000}-\\u{1FFFF}\\u{2600}-\\u{27BF}\\uFE0F]/gu, "").replace(/\\s+/g, " ").trim();
+        // Sentence-sized pieces: Chrome stops long utterances (~15 s) without an "end"
+        // event, and short pieces let a fallback carry on from where speech failed.
+        function chunks(text, max) {
+          const out = []; let cur = "";
+          for (const s of String(text).match(/[^.!?।۔؟\\n]+[.!?।۔؟]*\\s*/g) || []) {
+            if (cur && (cur + s).length > max) { out.push(cur.trim()); cur = ""; }
+            if (s.length > max) { for (let i = 0; i < s.length; i += max) out.push(s.slice(i, i + max).trim()); continue; }
+            cur += s;
+          }
+          if (cur.trim()) out.push(cur.trim());
+          return out.filter(Boolean);
+        }
+        // Free fallback voice: the server's existing neural /tts (Edge voices, no key).
+        const ttsLang = (text) => {
+          const sl = scriptLang(text);
+          return sl === "ur" ? "ur" : (sl === "hi" || isDesi(text)) ? "hi" : "en";
+        };
+        let voiceAudio = null, voiceFetch = null, unlocked = false, blockedShown = false;
+        // Called from taps (open, send, mic, replay): browsers only let speech that a
+        // user started play later, after the reply arrives (iOS Safari, Android Chrome).
+        const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+        function unlockVoice() {
+          if (unlocked) return;
+          unlocked = true;
+          try { if (synth && !synth.speaking && !synth.pending) { const u = new SpeechSynthesisUtterance(""); u.volume = 0; synth.speak(u); } } catch (e) {}
+          try { voiceAudio = voiceAudio || new Audio(); voiceAudio.src = SILENT_WAV; const p = voiceAudio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+        }
+        function blocked() {
+          hintEl.textContent = "Voice blocked by the browser · tap ⟲ Replay";
+          window.__frVoiceBlocked = (window.__frVoiceBlocked || 0) + 1;
+          if (blockedShown) return;
+          blockedShown = true;
+          push("sara", "🔇 The browser blocked SARA's voice. Tap the Replay button (⟲) to hear the answer, or check that this site may play sound. · Browser ne awaaz rok di; sunne ke liye Replay (⟲) dabaiye.", { err: true });
+        }
+        // One browser-voice piece. Resolves "ok", "stopped" (we cancelled it) or "failed".
+        function sayBrowser(piece, v, token) {
           return new Promise((resolve) => {
-            const token = ++speakToken;
-            if (spkMute.getAttribute("aria-pressed") === "true" || !synth || !text) return resolve(false);
-            if (!window.saraAudio.owns("friend")) return resolve(false);   // closed meanwhile: stay quiet
-            const v = voiceFor(text);
-            if (!v && scriptLang(text) === "ur") { $("frVoiceNote").textContent = "No Urdu voice on this device: Urdu replies are shown as text."; return resolve(false); }
-            stopListening(true);                 // never listen while speaking
-            synth.cancel();
-            const u = new SpeechSynthesisUtterance(plain(text).slice(0, 3000));
+            let started = false, done = false;
+            const finish = (r) => { if (done) return; done = true; clearTimeout(noStart); clearTimeout(maxT); window.__frUtter = null; resolve(r); };
+            const u = new SpeechSynthesisUtterance(piece);
+            window.__frUtter = u;                    // keep a reference: Chrome drops events of collected utterances
             if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
+            else if (scriptLang(piece) === "hi") u.lang = "hi-IN";
             u.rate = parseFloat(store("saraFriendRate") || "1") || 1;
-            u.onend = u.onerror = () => { if (token === speakToken) { setState("idle"); resolve(true); } };
-            setState("speaking");
-            synth.speak(u);
+            u.onstart = () => { started = true; window.__frSpoke = (window.__frSpoke || 0) + 1; };
+            u.onend = () => finish(token === speakToken ? "ok" : "stopped");
+            u.onerror = (e) => {
+              const err = e && e.error;
+              window.__frSpeechErrors = (window.__frSpeechErrors || []).concat(err || "error");
+              finish(token !== speakToken || err === "interrupted" || err === "canceled" ? "stopped" : "failed");
+            };
+            // Dropped silently (no voice engine, blocked, stuck queue): no start within 3 s.
+            const noStart = setTimeout(() => { if (!started) { try { synth.cancel(); } catch (e) {} finish(token === speakToken ? "failed" : "stopped"); } }, 3000);
+            // Started but "end" never comes (Chrome bug): don't hang the conversation.
+            const maxT = setTimeout(() => finish(token === speakToken ? "ok" : "stopped"), Math.min(60000, 4000 + piece.length * 110));
+            try {
+              if (synth.speaking || synth.pending) synth.cancel();
+              if (synth.paused) synth.resume();      // a paused engine queues forever
+              synth.speak(u);
+            } catch (e) { finish("failed"); }
           });
         }
-        function stopSpeaking() { speakToken++; if (synth) synth.cancel(); if (state === "speaking") setState("idle"); }
+        // One neural piece from /tts. Resolves "ok", "stopped", "blocked" or "failed".
+        async function sayNeural(piece, token) {
+          const ctl = new AbortController(); voiceFetch = ctl;
+          let blob = null;
+          try {
+            const r = await fetch("/tts?" + new URLSearchParams({ text: piece, lang: ttsLang(piece), gender: typeof assistantGender === "function" ? assistantGender() : "female" }), { signal: ctl.signal });
+            if (r.ok) blob = await r.blob();
+          } catch (e) { blob = null; }
+          if (voiceFetch === ctl) voiceFetch = null;
+          if (token !== speakToken || !window.saraAudio.owns("friend")) return "stopped";
+          if (!blob || !blob.size) return "failed";
+          const a = voiceAudio || (voiceAudio = new Audio());
+          const url = URL.createObjectURL(blob);
+          try {
+            return await new Promise((resolve) => {
+              const end = (r) => { a.onended = a.onerror = a.onpause = null; resolve(r); };
+              a.onended = () => end("ok"); a.onerror = () => end("failed");
+              a.onpause = () => { if (!a.ended) end("stopped"); };
+              a.src = url;
+              const p = a.play();
+              if (p && p.then) p.then(() => { window.__frSpoke = (window.__frSpoke || 0) + 1; },
+                                       (e) => end(e && e.name === "NotAllowedError" ? "blocked" : "failed"));
+            });
+          } finally { try { URL.revokeObjectURL(url); } catch (e) {} }
+        }
+        async function speak(text, userTap) {
+          const token = ++speakToken;
+          if (spkMute.getAttribute("aria-pressed") === "true" || !text) return false;
+          if (!window.saraAudio.owns("friend")) return false;     // closed meanwhile: stay quiet
+          if (userTap) unlockVoice();
+          stopListening(true);                                     // never listen while speaking
+          clearTimeout(rearmT);
+          if (synth && (synth.speaking || synth.pending)) synth.cancel();
+          if (voiceAudio) { try { voiceAudio.pause(); } catch (e) {} }
+          const v = voiceFor(text);
+          // Browser voice when one fits the language; otherwise straight to the free neural voice.
+          let useBrowser = !!synth && !(scriptLang(text) === "ur" && !v);
+          const pieces = chunks(plain(text).slice(0, 3000), useBrowser ? 220 : 600);
+          if (!pieces.length) return false;
+          setState("speaking");
+          let outcome = "ok";
+          for (let i = 0; i < pieces.length; i++) {
+            if (token !== speakToken || !window.saraAudio.owns("friend")) { outcome = "stopped"; break; }
+            let r = useBrowser ? await sayBrowser(pieces[i], v, token) : "failed";
+            if (r === "failed") {
+              // Browser speech didn't start: the rest goes through the neural voice.
+              if (useBrowser) { useBrowser = false; window.__frFallback = (window.__frFallback || 0) + 1; }
+              r = await sayNeural(useBrowser ? pieces[i] : pieces.slice(i).join(" ").slice(0, 3000), token);
+              if (r === "ok") { i = pieces.length; }
+            }
+            if (r !== "ok") { outcome = r; break; }
+          }
+          if (token !== speakToken) return false;                  // interrupted: whoever stopped us set the state
+          setState("idle");
+          if (outcome === "blocked") blocked();
+          else if (outcome === "failed") { hintEl.textContent = "Voice unavailable right now · the reply is shown as text"; window.__frVoiceFailed = (window.__frVoiceFailed || 0) + 1; }
+          return outcome === "ok";
+        }
+        function stopSpeaking() {
+          speakToken++;
+          if (synth) { try { synth.cancel(); } catch (e) {} }
+          if (voiceFetch) { try { voiceFetch.abort(); } catch (e) {} voiceFetch = null; }
+          if (voiceAudio) { try { voiceAudio.pause(); voiceAudio.removeAttribute("src"); } catch (e) {} }
+          if (state === "speaking") setState("idle");
+        }
 
         // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
         const recLang = () => (lang === "hi" ? "hi-IN" : lang === "ur" ? "ur-PK" : lang === "en" ? "en-IN"
@@ -12266,7 +12377,7 @@ def create_app() -> FastAPI:
             if (state === "listening") setState("idle");
             const text = said.trim();
             if (gotFinal && text) { silent = 0; armIdle(); send(text, { voice: true }); }
-            else if (handsFree && ++silent < 3) { const tok = window.saraAudio.epoch; setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
+            else if (handsFree && ++silent < 3) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
             else if (!handsFree) releaseMainMic();
           };
           try { rec.start(); recBusy = true; setState("listening"); return true; }
@@ -12280,6 +12391,7 @@ def create_app() -> FastAPI:
           setState(state);
         }
         function stopConversation() {
+          convo++; clearTimeout(rearmT);                 // a reply still on its way must never speak later
           setHands(false); stopListening(true); stopSpeaking(); typing(false);
           setState("idle"); releaseMainMic();
         }
@@ -12317,6 +12429,7 @@ def create_app() -> FastAPI:
           if (camOp) { await runAction({ type: "camera", op: camOp }, text); return; }
           if (pendingTool === "weather" && !/mausam|weather|मौसम|موسم/i.test(text)) text = text + " ka mausam kaisa hai";
           pendingTool = null;
+          const mine = convo;
           setState("thinking"); typing(true);
           let j = null;
           try {
@@ -12327,6 +12440,7 @@ def create_app() -> FastAPI:
             });
             j = await res.json().catch(() => null);
           } catch (e) { j = null; }
+          if (mine !== convo) { if (j && j.text && j.status !== "action") push("sara", j.text, { err: !j.ok }); return; }   // closed meanwhile: show, never speak
           typing(false);
           if (!j) { setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); return; }
           if (j.status === "action" && j.action) { await runAction(j.action, text); return; }
@@ -12335,12 +12449,16 @@ def create_app() -> FastAPI:
           await afterReply(j.text, !j.ok);
         }
         async function afterReply(text, isErr) {
+          const mine = convo;
           if (text && !isErr) {
             if (window.saraCam && window.saraCam.isOpen) document.getElementById("cwCaption") && (document.getElementById("cwCaption").textContent = text, document.getElementById("cwCaption").hidden = false);
             await speak(text);
           }
+          if (mine !== convo) return;                    // Friend was closed while SARA spoke
+          if (state === "speaking" || state === "listening") return;   // the user interrupted: their action owns the state
           setState("idle");
-          if (handsFree) { const tok = window.saraAudio.epoch; setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
+          // Listen again only after speech has fully ended, and only in Hands-free mode.
+          if (handsFree) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && convo === mine && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
           else releaseMainMic();
         }
         // Run an allowlisted action with SARA's existing tools.
@@ -12413,26 +12531,26 @@ def create_app() -> FastAPI:
           sel.value = cur;
           const hasUr = voices().some(v => /^ur/i.test(v.lang));
           $("frVoiceNote").textContent = !synth ? "This browser can't speak replies; they're shown as text."
-            : hasUr ? "" : "No Urdu voice on this device: Urdu-script replies are shown as text. Hindi/Hinglish/Roman Urdu use a Hindi voice.";
+            : hasUr ? "" : "No Urdu voice on this device: Urdu-script replies use SARA's online voice. Hindi/Hinglish/Roman Urdu use a Hindi voice.";
           $("frRate").value = store("saraFriendRate") || "1"; $("frRateOut").textContent = (+$("frRate").value).toFixed(1) + "×";
         }
         if (synth && "onvoiceschanged" in synth) synth.addEventListener("voiceschanged", () => { if (!win.hidden) voicesUi(); });
-        $("frForm").addEventListener("submit", (e) => { e.preventDefault(); const t = input.value; input.value = ""; input.style.height = ""; send(t); });
+        $("frForm").addEventListener("submit", (e) => { e.preventDefault(); unlockVoice(); const t = input.value; input.value = ""; input.style.height = ""; send(t); });
         input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("frForm").requestSubmit ? $("frForm").requestSubmit() : $("frForm").dispatchEvent(new Event("submit", { cancelable: true })); } });
         input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 120) + "px"; });
         // Mic: tap = one turn (or interrupt SARA); press and hold = push-to-talk.
         let holdT = null, held = false;
-        micBtn.addEventListener("pointerdown", () => { held = false; holdT = setTimeout(() => { held = true; if (state !== "listening") { stopSpeaking(); listen(); } }, 350); });
+        micBtn.addEventListener("pointerdown", () => { unlockVoice(); held = false; holdT = setTimeout(() => { held = true; if (state !== "listening") { stopSpeaking(); listen(); } }, 350); });
         micBtn.addEventListener("pointerup", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
         micBtn.addEventListener("pointerleave", () => { clearTimeout(holdT); if (held) { held = false; stopListening(false); } });
         micBtn.addEventListener("click", (e) => { if (held) { e.preventDefault(); return; } interruptOrTalk(); });
-        orb.addEventListener("click", interruptOrTalk);
+        orb.addEventListener("click", () => { unlockVoice(); interruptOrTalk(); });
         handsBtn.addEventListener("click", () => setHands(!handsFree));
         micMute.addEventListener("click", () => { const on = micMute.getAttribute("aria-pressed") !== "true"; micMute.setAttribute("aria-pressed", String(on)); if (on) { stopListening(true); if (state === "listening") setState("idle"); } });
         spkMute.addEventListener("click", () => { const on = spkMute.getAttribute("aria-pressed") !== "true"; spkMute.setAttribute("aria-pressed", String(on)); if (on) stopSpeaking(); });
-        replayBtn.addEventListener("click", () => { if (lastReply) speak(lastReply); });
+        replayBtn.addEventListener("click", () => { if (lastReply) speak(lastReply, true); });
         stopBtn.addEventListener("click", stopConversation);
-        $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
+        $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { unlockVoice(); const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
         $("frLang").addEventListener("change", (e) => { lang = e.target.value; store("saraFriendLang", lang); });
         $("frSetBtn").addEventListener("click", () => { const s = $("frSettings"); s.hidden = !s.hidden; $("frSetBtn").setAttribute("aria-expanded", String(!s.hidden)); if (!s.hidden) { renderMem(); voicesUi(); } });
         $("frSetClose").addEventListener("click", () => { $("frSettings").hidden = true; $("frSetBtn").setAttribute("aria-expanded", "false"); });
@@ -12453,7 +12571,7 @@ def create_app() -> FastAPI:
           stopConversation();
           if (wasParked && window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
         }
-        return { open: () => tw.open(), close: () => tw.close(), dismiss, send, listenOnce: () => listen(), stop: stopConversation,
+        return { open: () => tw.open(), close: () => tw.close(), dismiss, send, listenOnce: () => { unlockVoice(); return listen(); }, stop: stopConversation,
                  syncAudio: claimAudio,
                  get isOpen() { return !win.hidden; }, get active() { return isActive(); },
                  get state() { return state; }, get handsFree() { return handsFree; } };
@@ -13621,6 +13739,9 @@ def create_app() -> FastAPI:
         function globeVisible() {
           return noSignal.style.display !== "none" && !document.hidden;
         }
+        // Part of the assistant's soundscape: silent whenever SARA Friend owns the speaker and mic
+        // (the hum, music and pings would talk over Friend and be heard by Friend's microphone).
+        const assistantAudio = () => !window.saraAudio || window.saraAudio.owns("assistant");
         function songPlaying() {
           try { return !!((mediaPlayer && mediaPlayer.playing) || window.quranPlaying || window.radioPlaying); } catch (e) { return !!(window.quranPlaying || window.radioPlaying); }
         }
@@ -13687,7 +13808,7 @@ def create_app() -> FastAPI:
           o.start(t0); o2.start(t0); o.stop(t0 + 3); o2.stop(t0 + 3);
         }
         function schedule() {
-          if (!ac || ac.state !== "running" || !music || !musicOn || !globeVisible() || songPlaying()) {
+          if (!ac || ac.state !== "running" || !music || !musicOn || !globeVisible() || songPlaying() || !assistantAudio()) {
             nextChordAt = 0; nextBellAt = 0;
             return;
           }
@@ -13708,7 +13829,13 @@ def create_app() -> FastAPI:
 
         function update() {
           if (!ac || !hum) return;
-          const st = aiVisual.state, visible = globeVisible();
+          const st = aiVisual.state, visible = globeVisible(), mine = assistantAudio();
+          if (!mine) {                                   // SARA Friend: cut at once, not a slow fade
+            hum.gain.cancelScheduledValues(0); hum.gain.value = 0;
+            music.gain.cancelScheduledValues(0); music.gain.value = 0;
+            if (ac.state === "running") ac.suspend().catch(() => {});
+            return;
+          }
           hum.gain.setTargetAtTime(on && visible ? (st === "speaking" ? 0.006 : 0.018) : 0, ac.currentTime, 0.6);
           // Music: silent while listening (so the mic doesn't hear it) or when a
           // song plays; softer while Sara speaks.
@@ -13716,7 +13843,7 @@ def create_app() -> FastAPI:
           music.gain.setTargetAtTime(m, ac.currentTime, m ? 1.2 : 0.25);
         }
         function ping() {
-          if (!on || !ac || ac.state !== "running" || !globeVisible()) return;
+          if (!on || !ac || ac.state !== "running" || !globeVisible() || !assistantAudio()) return;
           const t0 = ac.currentTime;
           // Two quick tones with an echo: a classic sonar "ping".
           [[1320, 0, 0.05], [1760, 0.09, 0.03], [1320, 0.32, 0.015]].forEach(([f, dt, vol]) => {
@@ -13732,6 +13859,7 @@ def create_app() -> FastAPI:
         }
         function wake() {
           if (!on && !musicOn) return;
+          if (!assistantAudio()) return;                 // taps inside SARA Friend must not restart it
           ensure();
           if (ac && ac.state !== "running") ac.resume().catch(() => {});
           update();
@@ -13751,10 +13879,16 @@ def create_app() -> FastAPI:
           paint();
           if (musicOn) wake(); else update();
         });
+        // Owner changes take effect immediately; the assistant's sound comes back when Friend closes.
+        window.addEventListener("sara:audio", () => {
+          if (!ac) return;
+          if (assistantAudio()) { if (on || musicOn) { ac.resume().catch(() => {}); update(); } }
+          else update();
+        });
         setInterval(update, 500);     // follow camera on/off, tab hidden, listening / speaking
         setInterval(schedule, 200);   // music look-ahead scheduler
         paint();
-        return { ping };
+        return { ping, get status() { return { ctx: ac ? ac.state : "none", hum: hum ? hum.gain.value : 0, music: music ? music.gain.value : 0 }; } };
       })();
 
       // --- Info card beside the face circle -----------------------------------
