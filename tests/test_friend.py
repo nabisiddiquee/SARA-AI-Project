@@ -4,6 +4,7 @@ endpoints). Gemini is always faked here: no network, no key, no cost."""
 from __future__ import annotations
 
 import base64
+import json
 import logging
 
 import pytest
@@ -356,3 +357,90 @@ def test_bluetooth_state_local_mode_unchanged(client, monkeypatch):
 
     monkeypatch.setattr(bluetooth, "state", lambda: {"available": True, "paired": []})
     assert client.get("/bluetooth/state").json() == {"available": True, "paired": []}
+
+
+# --- the real SDK client lifecycle (earlier tests mocked the whole SDK and hid a production bug) -------
+
+def _fake_google(monkeypatch, status, body, *, get_body=None):
+    """Only the wire is faked (the transport of whichever httpx the SDK picked): the real google-genai
+    Client, its lifecycle and its error mapping all run, and no request ever leaves the machine."""
+    import importlib
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFAKE-TEST-KEY-NOT-REAL-0000000000")
+    sent = []
+    for name in ("httpx", "httpx2"):
+        try:
+            lib = importlib.import_module(name)
+        except ImportError:
+            continue
+
+        def handle(self, request, _lib=lib):
+            sent.append(str(request.url))
+            if request.method == "GET" and get_body is not None:
+                return _lib.Response(200, json=get_body, request=request)
+            return _lib.Response(status, json=body, request=request)
+
+        monkeypatch.setattr(lib.HTTPTransport, "handle_request", handle)
+    return sent
+
+
+_OK_BODY = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Hello from the fake Google"}]},
+                            "finishReason": "STOP"}]}
+
+
+def test_real_sdk_client_is_not_closed_before_the_request_is_sent(monkeypatch):
+    # Regression: `_client().models.generate_content(...)` closed the temporary Client first, so every
+    # call died locally with "RuntimeError: Cannot send a request, as the client has been closed".
+    sent = _fake_google(monkeypatch, 200, _OK_BODY)
+    r = friend.chat("Hello there", settings=friend.Settings.from_env())
+    assert sent, "the request never left the application"
+    assert r.ok and r.status == "ok" and "fake Google" in r.text
+
+
+def test_real_sdk_vision_request_is_sent_too(monkeypatch):
+    import base64
+
+    sent = _fake_google(monkeypatch, 200, _OK_BODY)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode()
+    r = friend.vision(png, "image/png", "what is this?", settings=friend.Settings.from_env())
+    assert sent and r.ok
+
+
+@pytest.mark.parametrize("status,body,cat", [
+    (400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}, "auth"),
+    (403, {"error": {"code": 403, "message": "denied", "status": "PERMISSION_DENIED"}}, "auth"),
+    (404, {"error": {"code": 404, "message": "models/x is not found", "status": "NOT_FOUND"}}, "model_unavailable"),
+    (429, {"error": {"code": 429, "message": "Quota exceeded for metric per day", "status": "RESOURCE_EXHAUSTED"}}, "quota"),
+    (503, {"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}}, "service"),
+])
+def test_real_sdk_upstream_errors_keep_their_category_and_status(monkeypatch, capsys, status, body, cat):
+    _fake_google(monkeypatch, status, body)
+    r = friend.chat("a private message about my day", settings=friend.Settings.from_env())
+    out = capsys.readouterr().out
+    assert not r.ok and r.status == cat, (r.status, out)
+    assert f"GEMINI_UPSTREAM_HTTP_STATUS={status}" in out and "GEMINI_EXCEPTION_TYPE=" in out
+    assert f"GEMINI_ERROR_CATEGORY={cat}" in out and "GEMINI_SDK_VERSION=" in out and "GEMINI_KEY_PRESENT=true" in out
+    assert "GEMINI_ERROR_MESSAGE=" in out and "RuntimeError" not in out
+    assert "AIza" not in out and "private message" not in out
+
+
+def test_diagnostic_message_is_sanitized_and_short():
+    err = RuntimeError("bad key=AIzaFAKE-TEST-KEY-NOT-REAL-0000000000&x=1 " + "z" * 500)
+    msg = friend._safe_message(err)
+    assert "AIza" not in msg and "key=" not in msg and len(msg) <= 200
+
+
+def test_diagnose_reports_model_and_generation(monkeypatch):
+    model = friend.Settings.from_env().model
+    _fake_google(monkeypatch, 200, _OK_BODY, get_body={"name": "models/" + model})
+    d = friend.diagnose(friend.Settings.from_env())
+    assert d["key_present"] and d["model_available"] is True and d["generate_ok"] is True
+    assert "AIza" not in json.dumps(d) and d["sdk_version"] != ""
+
+
+def test_diagnose_route_requires_no_key_and_never_leaks(client, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    r = client.get("/friend/diagnose")
+    assert r.status_code in (200, 401)
+    if r.status_code == 200:
+        assert r.json()["key_present"] is False and r.json()["error_category"] == "no_key"

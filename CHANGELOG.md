@@ -7,6 +7,43 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ## 2026-12-01
 
+### 3:20 PM IST: Production hotfix: Gemini never reached Google; assistant audio races (branch `fix/sara-gemini-client-lifecycle-audio-abort`)
+
+Live report after PR #6: Friend chat returned HTTP 503 with
+`GEMINI_REQUEST_STATUS=RuntimeError` / `GEMINI_ERROR_CATEGORY=error`, and the assistant kept
+talking after Friend opened. Deployed commit checked first: `main` = `9a6f775` (PR #6, `475cd3e`).
+
+- **Root cause (Gemini): our own code, not Google.** `_client().models.generate_content(...)`
+  built a temporary `genai.Client`, took `.models` from it and dropped the Client; the SDK closes its
+  HTTP client when the Client is garbage-collected, so the request died locally with
+  `RuntimeError: Cannot send a request, as the client has been closed`. No request ever reached Google.
+  Reproduced locally with a fake key: inline call raises that RuntimeError, a held client reaches Google
+  and gets a proper 400. The old "Abhi AI se jud nahi pa rahi" message, and every Friend chat/vision
+  call since the feature shipped, were this bug. My earlier tests mocked the whole SDK, which hid it.
+  Fix: one `_generate()` helper keeps the client alive for the call and closes it afterwards.
+- **Diagnostics now say what really happened.** Every failure logs `GEMINI_KEY_PRESENT`,
+  `GEMINI_MODEL`, `GEMINI_SDK_VERSION`, `GEMINI_UPSTREAM_HTTP_STATUS` (Google's status, never to be
+  confused with our own 503), `GEMINI_EXCEPTION_TYPE`, `GEMINI_ERROR_CATEGORY`,
+  `GEMINI_QUOTA_EXCEEDED` and a sanitized, 200-character `GEMINI_ERROR_MESSAGE` (key-like text removed;
+  never the prompt, reply or image). New login-protected `GET /friend/diagnose` checks the model with
+  `models.get` and one 8-token generation (free tier; no billing, no fallback) and returns only sanitized fields.
+- **Assistant audio: real-audio races closed.** (1) `attachAudio()` can wait ~150 ms for the
+  AudioContext; the owner check ran before that wait, so audio created just before Friend opened
+  started playing just after. Reproduced in WebKit (iPhone Safari engine); fixed by re-checking
+  ownership immediately before and after `play()`. (2) Pending `/tts` downloads are now aborted
+  (AbortController) instead of just ignored. (3) A capture-phase `play` listener pauses any assistant
+  voice element if it ever starts while the assistant does not own the speaker. Radio, Quran and music
+  players are not touched.
+- **Camera:** unchanged; focused camera tests re-run and pass.
+- **Also caught:** an f-string that only parses on Python 3.12 (project targets 3.10); fixed.
+- **Tests (focused, no full browser suite):** 10 new backend tests that run the REAL google-genai
+  client against a faked wire (6 fail on the old code), 5 new real-audio browser tests (Chromium + WebKit) (real `<audio>` +
+  real AudioContext, no stubs; the AudioContext race fails on the old code in WebKit), plus the existing
+  audio/camera ownership tests. Backend 545 passed; focused browser 38 passed; ruff clean.
+- **Not verified:** no live Gemini key was available here, so the real model-list and generation
+  checks run via `/friend/diagnose` after deploy. Real speakers, phones and a real microphone were not
+  tested; browser audio ran headless.
+
 ### 09:40 AM IST: Friend audio conflict, camera foreground, Gemini errors, polling (branch `fix/sara-friend-audio-camera-gemini`; production runs `fee909c` until merged)
 
 - **Fixed: the dashboard assistant kept talking (and listening) behind SARA

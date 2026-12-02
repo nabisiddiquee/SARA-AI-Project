@@ -391,6 +391,41 @@ def _client():
                         http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
 
 
+def _generate(**kwargs):
+    """One generate_content call that keeps its client alive for the whole request.
+
+    ``_client().models.generate_content(...)`` looks harmless but the temporary Client is garbage-collected
+    (and CLOSED) before the request is sent, so every call died locally with
+    ``RuntimeError: Cannot send a request, as the client has been closed`` and never reached Google.
+    """
+    client = _client()
+    try:
+        return client.models.generate_content(**kwargs)
+    finally:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def sdk_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("google-genai")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+_SECRET_RE = re.compile(r"AIza[0-9A-Za-z_\-]{10,}|key=[^&\s]+|Bearer\s+\S+", re.I)
+
+
+def _safe_message(err: Exception, limit: int = 200) -> str:
+    """The upstream error text with anything key-like removed and the length capped."""
+    text = " ".join(str(err).split())
+    return _SECRET_RE.sub("[redacted]", text)[:limit]
+
+
 def _http_code(err: Exception):
     code = getattr(err, "code", None) or getattr(err, "status_code", None)
     return code if isinstance(code, int) else None
@@ -437,21 +472,75 @@ def _diag(*parts: str, level: str = "INFO") -> None:
 def log_config(settings: Settings | None = None) -> None:
     s = settings or Settings.from_env()
     _diag(f"GEMINI_KEY_PRESENT={'true' if has_key() else 'false'}", f"GEMINI_MODEL={s.model}",
-          f"GEMINI_VISION_MODEL={s.vision_model}")
+          f"GEMINI_VISION_MODEL={s.vision_model}", f"GEMINI_SDK_VERSION={sdk_version()}")
 
 
-def _log_failure(where: str, err: Exception) -> None:
-    # Status code, category and error class only: never the prompt, the reply or the image.
+def _log_failure(where: str, err: Exception, model: str = "") -> None:
+    # Status code, category, exception class and the sanitized upstream message only:
+    # never the key, the prompt, the reply or the image.
     cat = _classify_error(err)
     code = _http_code(err)
-    status = str(code) if code else ("timeout" if cat == "timeout" else type(err).__name__)
-    _diag(f"GEMINI_CALL={where}", f"GEMINI_REQUEST_STATUS={status}", f"GEMINI_ERROR_CATEGORY={cat}",
-          f"GEMINI_QUOTA_EXCEEDED={'true' if cat == 'quota' else 'false'}", level="WARNING")
+    status = str(code) if code else ("timeout" if cat == "timeout" else "none")
+    request_status = str(code) if code else ("timeout" if cat == "timeout" else type(err).__name__)
+    _diag(f"GEMINI_CALL={where}", f"GEMINI_KEY_PRESENT={'true' if has_key() else 'false'}",
+          f"GEMINI_MODEL={model or Settings.from_env().model}", f"GEMINI_SDK_VERSION={sdk_version()}",
+          f"GEMINI_REQUEST_STATUS={request_status}",
+          f"GEMINI_UPSTREAM_HTTP_STATUS={status}", f"GEMINI_EXCEPTION_TYPE={type(err).__name__}",
+          f"GEMINI_ERROR_CATEGORY={cat}", f"GEMINI_QUOTA_EXCEEDED={'true' if cat == 'quota' else 'false'}",
+          f"GEMINI_ERROR_MESSAGE={_safe_message(err)}", level="WARNING")
 
 
 def _log_ok(where: str, model: str) -> None:
     _diag(f"GEMINI_CALL={where}", f"GEMINI_MODEL={model}", "GEMINI_REQUEST_STATUS=200",
           "GEMINI_ERROR_CATEGORY=none", "GEMINI_QUOTA_EXCEEDED=false")
+
+
+def diagnose(settings: Settings | None = None) -> dict:
+    """Sanitized self-check: SDK, key, model lookup (models.get) and a one-token generation.
+
+    Free-tier only: a metadata call plus one tiny request. Never returns the key, a prompt or a reply.
+    """
+    s = settings or Settings.from_env()
+    out: dict = {"key_present": has_key(), "model": s.model, "sdk_version": sdk_version(),
+                 "model_available": None, "generate_ok": None}
+    if not out["key_present"]:
+        out["error_category"] = "no_key"
+        return out
+    try:
+        client = _client()
+    except Exception as e:  # noqa: BLE001
+        out.update(error_category=_classify_error(e), exception_type=type(e).__name__)
+        return out
+    try:
+        try:
+            client.models.get(model=s.model)
+            out["model_available"] = True
+        except Exception as e:  # noqa: BLE001
+            out.update(model_available=False, upstream_http_status=_http_code(e),
+                       exception_type=type(e).__name__, error_category=_classify_error(e),
+                       error_message=_safe_message(e))
+        try:
+            from google.genai import types
+
+            r = client.models.generate_content(
+                model=s.model, contents="Reply with the single word: ok",
+                config=types.GenerateContentConfig(max_output_tokens=8, temperature=0))
+            out["generate_ok"] = bool(_text_of(r))
+        except Exception as e:  # noqa: BLE001
+            out.update(generate_ok=False, upstream_http_status=_http_code(e),
+                       exception_type=type(e).__name__, error_category=_classify_error(e),
+                       error_message=_safe_message(e))
+    finally:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001
+            pass
+    _diag("GEMINI_CALL=diagnose", f"GEMINI_MODEL={s.model}", f"GEMINI_SDK_VERSION={out['sdk_version']}",
+          f"GEMINI_MODEL_AVAILABLE={out['model_available']}", f"GEMINI_GENERATE_OK={out['generate_ok']}",
+          f"GEMINI_UPSTREAM_HTTP_STATUS={out.get('upstream_http_status') or 'none'}",
+          f"GEMINI_EXCEPTION_TYPE={out.get('exception_type') or 'none'}",
+          f"GEMINI_ERROR_CATEGORY={out.get('error_category') or 'none'}")
+    return out
 
 
 def _text_of(resp) -> str:
@@ -481,9 +570,9 @@ def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode:
             system_instruction=build_system(lang, clean_memories(memories), mode),
             max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95,
         )
-        resp = _client().models.generate_content(model=s.model, contents=contents, config=cfg)
+        resp = _generate(model=s.model, contents=contents, config=cfg)
     except Exception as e:  # noqa: BLE001
-        _log_failure("chat", e)
+        _log_failure("chat", e, s.model)
         st = _classify_error(e)
         return Reply(False, _msg(st, reply_lang), st)
     text = _text_of(resp)
@@ -519,11 +608,11 @@ def vision(image_b64: str, mime: str, question: str, *, lang: str = "auto",
             "and do not guess people's identities.",
             max_output_tokens=min(s.max_tokens, 600), temperature=0.4,
         )
-        resp = _client().models.generate_content(
+        resp = _generate(
             model=s.vision_model, config=cfg,
             contents=[types.Part.from_bytes(data=data, mime_type=mime), types.Part.from_text(text=q)])
     except Exception as e:  # noqa: BLE001
-        _log_failure("vision", e)
+        _log_failure("vision", e, s.vision_model)
         st = _classify_error(e)
         return Reply(False, _msg(st, reply_lang), st)
     text = _text_of(resp)

@@ -408,7 +408,7 @@ def create_app() -> FastAPI:
     # Endpoints that call an AI model or a third-party service.
     _heavy_paths = {"/run", "/tts", "/remote/say", "/ac/ask", "/profile/lookup",
                     "/news/article", "/yt/search", "/geo/reverse", "/radio/stations",
-                    "/maps/route", "/friend/chat", "/friend/vision"}
+                    "/maps/route", "/friend/chat", "/friend/vision", "/friend/diagnose"}
     _ai_paths = {"/run", "/remote/say", "/ac/ask"}
     _max_body = 1_000_000 if is_cloud else 0       # bytes; 0 = no limit
 
@@ -692,6 +692,16 @@ def create_app() -> FastAPI:
                 "max_history_turns": s.history_turns, "idle_seconds": s.idle_s,
                 "daily_limit": s.daily_limit, "vision_daily_limit": s.vision_daily_limit,
                 "max_memories": _friend.MAX_MEMORY_ITEMS, "max_image_bytes": _friend.MAX_IMAGE_BYTES}
+
+    @app.get("/friend/diagnose")
+    async def friend_diagnose(request: Request):
+        # Login-protected and rate-limited like the other AI routes; returns sanitized fields only.
+        from starlette.concurrency import run_in_threadpool
+
+        gate = _friend_gate(request, _friend_budget)
+        if gate is not None:
+            return gate
+        return await run_in_threadpool(_friend.diagnose, _friend_settings)
 
     def _friend_gate(request: Request, budget):
         left = _friend_cool.wait_left(_ip(request))
@@ -8939,34 +8949,60 @@ def create_app() -> FastAPI:
 
       // Neural TTS: fetch a high-quality MP3 from the server and play it.
       let currentAudio = null;
+      const voiceAudios = new Set();       // every <audio> the assistant voice created (never radio / Quran)
+      const ttsFetches = new Set();        // AbortControllers of /tts requests still in flight
       function stopSpeaking(force) {
         // speechSynthesis is shared with SARA Friend: only cancel it when it's ours.
         try { if (window.speechSynthesis && (force || saraAudio.owns("assistant"))) window.speechSynthesis.cancel(); } catch (e) {}
+        if (force) {
+          // Ownership moved away: also abort downloads still in flight and silence every voice element.
+          ttsFetches.forEach((c) => { try { c.abort(); window.__ttsAborted = (window.__ttsAborted || 0) + 1; } catch (e) {} });
+          ttsFetches.clear();
+          voiceAudios.forEach((a) => { try { a.pause(); } catch (e) {} });
+        }
         if (currentAudio) {
           try { currentAudio.pause(); } catch (e) {}
           try { URL.revokeObjectURL(currentAudio.src); } catch (e) {}
           currentAudio = null;
         }
       }
+      // Safety net: whatever race produced it, assistant voice never plays while another owner has the speaker.
+      document.addEventListener("play", (e) => {
+        const a = e.target;
+        if (a && voiceAudios.has(a) && !saraAudio.owns("assistant")) { try { a.pause(); } catch (err) {} }
+      }, true);
       async function speakNeural(text, lang, gender, tok) {
         const url = `/tts?text=${encodeURIComponent(text)}&lang=${lang}&gender=${gender}`;
-        const r = await fetch(url);
-        if (!r.ok) throw new Error("tts " + r.status);
-        const blob = await r.blob();
+        const ctl = new AbortController();
+        ttsFetches.add(ctl);
+        let blob;
+        try {
+          const r = await fetch(url, { signal: ctl.signal });
+          if (!r.ok) throw new Error("tts " + r.status);
+          blob = await r.blob();
+        } finally { ttsFetches.delete(ctl); }
         if (!blob || blob.size === 0) throw new Error("empty audio");
         if (tok !== undefined && !saraAudio.valid("assistant", tok)) return;   // SARA Friend took over: stay quiet
         stopSpeaking();
         const audio = new Audio(URL.createObjectURL(blob));
+        voiceAudios.add(audio);
         currentAudio = audio;
-        await aiVisual.attachAudio(audio);  // wave follows the real voice
+        await aiVisual.attachAudio(audio);  // wave follows the real voice (may wait for the AudioContext)
         const finished = new Promise((resolve) => {
           audio.addEventListener("ended", resolve);
           audio.addEventListener("pause", resolve);  // stopSpeaking() pauses
           audio.addEventListener("error", resolve);
         });
         audio.onended = () => { if (currentAudio === audio) stopSpeaking(); };
-        await audio.play();
-        await finished;  // resolve only once Sara has finished talking
+        try {
+          // The owner may have changed while the AudioContext was waking up: never start late.
+          if (tok !== undefined && !saraAudio.valid("assistant", tok)) { try { URL.revokeObjectURL(audio.src); } catch (e) {} return; }
+          await audio.play();
+          if (tok !== undefined && !saraAudio.valid("assistant", tok)) { audio.pause(); return; }
+          await finished;  // resolve only once Sara has finished talking
+        } finally {
+          voiceAudios.delete(audio);
+        }
       }
 
       // Speak a reply. Returns a promise that resolves when speech is over.
