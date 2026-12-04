@@ -718,6 +718,13 @@ def create_app() -> FastAPI:
                                  "text_hi": _friend._msg("quota", "hi")}, status_code=429)
         return None
 
+    from . import friend_lang as _flang
+
+    def _neural_voice(lang: str, choice: str = "") -> str:
+        from .neural_tts import FRIEND_VOICES, pick_voice
+
+        return choice if choice in FRIEND_VOICES else pick_voice(_flang.tts_voice_lang(lang), "female")
+
     async def _friend_body(request: Request):
         try:
             body = await request.json()
@@ -728,8 +735,14 @@ def create_app() -> FastAPI:
         message = " ".join(str(body.get("message") or "").split())[:_friend.MAX_MESSAGE_CHARS]
         if not message:
             return None, None, None, None, JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
-        lang = str(body.get("lang") or "auto")
-        lang = lang if lang in _friend.LANGS else "auto"
+        setting = str(body.get("lang") or "auto")
+        setting = setting if setting in _friend.LANGS else "auto"
+        # This turn's language: a manual setting wins; otherwise the message itself, an explicit
+        # request ("Can we speak in English?") or, for "ok"/"haan", the previous turn's language.
+        turn = _flang.resolve(message, setting, str(body.get("prev_lang") or ""), body.get("input") == "voice")
+        lang = turn["lang"]
+        turn["voice"] = _neural_voice(lang, str(body.get("voice") or ""))
+        body["_turn"] = turn
         music = body.get("music") if isinstance(body.get("music"), dict) else None
         action = _friend.route_message(message, music)
         if action and action.get("type") == "maps" and action.get("action") == "search":
@@ -737,7 +750,7 @@ def create_app() -> FastAPI:
         if action and action.get("type") != "suggest_travel":
             # A tool / music request: the browser runs it with SARA's existing handlers. No AI call.
             return body, message, lang, action, {"ok": True, "status": "action", "action": action,
-                                                 "lang": _friend.detect_language(message)}
+                                                 "lang": _friend.detect_language(message), "turn": turn}
         return body, message, lang, action, None
 
     @app.post("/friend/chat/stream")
@@ -760,11 +773,13 @@ def create_app() -> FastAPI:
                                      mode="camera" if body.get("camera") else "", settings=_friend_settings)
 
         def lines():
+            yield json.dumps({"t": "meta", "turn": body["_turn"]}, ensure_ascii=False) + "\n"
             for kind, data in events:
                 if kind == "delta":
                     yield json.dumps({"t": "delta", "text": data}, ensure_ascii=False) + "\n"
                     continue
                 out = {"t": "done", "ok": data.ok, "status": data.status, "text": data.text, **data.meta,
+                       "turn": body["_turn"],
                        "server_ms": round((perf_counter() - t0) * 1000)}
                 if data.ok:
                     offer = _friend.music_offer(message, data.text)
@@ -810,7 +825,7 @@ def create_app() -> FastAPI:
             _friend.chat, message, history=body.get("history"), lang=lang,
             memories=body.get("memories"), mode="camera" if body.get("camera") else "",
             settings=_friend_settings)
-        out = {"ok": reply.ok, "status": reply.status, "text": reply.text, **reply.meta}
+        out = {"ok": reply.ok, "status": reply.status, "text": reply.text, **reply.meta, "turn": body["_turn"]}
         if reply.ok and _friend.music_offer(message, reply.text):
             out["music_offer"] = _friend.music_offer(message, reply.text)
         if action:
@@ -5208,6 +5223,11 @@ def create_app() -> FastAPI:
       /* settings */
       .fr-settings { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; background: var(--fr-bg); }
       .fr-settings[hidden] { display: none; }
+      .fr-speed { display: inline-flex; gap: 4px; }
+      .fr-speed button { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+      .fr-speed button[aria-checked="true"] { background: rgba(236,72,153,.28); border-color: rgba(236,72,153,.6); }
+      .fr-cap-fix { margin-left: 8px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+      .fr-cap-fix[hidden] { display: none; }
       .fr-set-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--fr-line); }
       .fr-set-head .fr-ibtn { font-size: 22px; }
       .fr-set-body { flex: 1; overflow-y: auto; padding: 8px 20px 24px; max-width: 640px; width: 100%; box-sizing: border-box; align-self: center; }
@@ -5868,7 +5888,7 @@ def create_app() -> FastAPI:
               <button type="button" role="menuitemradio" aria-checked="false" data-mode="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Text</span></button>
             </div>
             <label class="fr-mi fr-mi-lang"><span><b>Language</b><small>SARA replies in</small></span>
-              <select id="frLang" class="fr-lang" aria-label="Reply language"><option value="auto">Auto</option><option value="en">English</option><option value="hi">हिंदी</option><option value="ur">اردو</option></select></label>
+              <select id="frLang" class="fr-lang" aria-label="Reply language"><option value="auto">Auto</option><option value="hinglish">Hinglish</option><option value="hi">हिंदी (Hindi)</option><option value="en">English</option><option value="ur">اردو (Urdu)</option><option value="roman_ur">Roman Urdu</option></select></label>
             <button type="button" class="fr-mi fr-sw" id="frHands" role="menuitemcheckbox" aria-pressed="false" title="Hands-free: keep listening after each reply"><span><b>Hands-free</b><small>Keep listening after each reply</small></span><i class="fr-switch" aria-hidden="true"></i></button>
             <button type="button" class="fr-mi fr-sw" id="frCapToggle" role="menuitemcheckbox" aria-pressed="false"><span><b>Live captions</b><small>Show words as SARA speaks</small></span><i class="fr-switch" aria-hidden="true"></i></button>
             <button type="button" class="fr-mi fr-sw" id="frSpkMute" role="menuitemcheckbox" aria-pressed="false" aria-label="Mute SARA&#39;s voice"><span><b>Mute SARA&#39;s voice</b><small>Replies appear as text only</small></span><i class="fr-switch" aria-hidden="true"></i></button>
@@ -5898,7 +5918,7 @@ def create_app() -> FastAPI:
           </button>
           <div class="fr-viz" id="frViz" aria-hidden="true"></div>
           <div class="fr-state"><b id="frState" aria-live="polite">Ready</b><small id="frHint">Tap the mic and start talking</small></div>
-          <div class="fr-caption" id="frCaption" aria-live="polite" hidden><span class="fr-cap-who" id="frCapWho">SARA</span><p id="frCapText" dir="auto"></p></div>
+          <div class="fr-caption" id="frCaption" aria-live="polite" hidden><span class="fr-cap-who" id="frCapWho">SARA</span><button type="button" class="fr-cap-fix" id="frCapFix" hidden title="Correct what SARA heard">✎ Edit</button><p id="frCapText" dir="auto"></p></div>
           <div class="fr-actions fr-cap-acts" id="frCapActs" hidden></div>
         </div>
         <div class="fr-msgs" id="frMsgs" role="log" aria-live="polite" aria-label="Conversation with SARA Friend">
@@ -5962,11 +5982,14 @@ def create_app() -> FastAPI:
       <div class="fr-settings" id="frSettings" hidden role="dialog" aria-label="SARA Friend settings">
         <div class="fr-set-head"><b>Friend settings</b><button type="button" class="fr-ibtn" id="frSetClose" aria-label="Close settings">×</button></div>
         <div class="fr-set-body">
-          <h4>Voice</h4>
-          <label class="fr-row">SARA's voice <select id="frVoice"><option value="">Automatic (by language)</option></select></label>
-          <label class="fr-row">Speed <input type="range" id="frRate" min="0.7" max="1.4" step="0.05" value="1"><output id="frRateOut">1.0×</output></label>
+          <h4>Language &amp; voice</h4>
+          <label class="fr-row">Language <select id="frSetLang" aria-label="Conversation language"><option value="auto">Auto</option><option value="hinglish">Hinglish</option><option value="hi">हिंदी (Hindi)</option><option value="en">English</option><option value="ur">اردو (Urdu)</option><option value="roman_ur">Roman Urdu</option></select></label>
+          <label class="fr-row">SARA's voice <select id="frNeural" aria-label="SARA's voice"><option value="">Auto (recommended for each language)</option></select></label>
+          <div class="fr-row" role="radiogroup" aria-label="Speaking speed">Speed <span class="fr-speed" id="frSpeed"><button type="button" data-speed="slow" role="radio">Slow</button><button type="button" data-speed="natural" role="radio">Natural</button><button type="button" data-speed="fast" role="radio">Fast</button></span></div>
+          <p class="fr-small" id="frLangNow" aria-live="polite">Language: Auto · Voice: Auto</p>
+          <div class="fr-vcheck"><button type="button" id="frVoiceTest">Test voice</button><button type="button" id="frSetReset">Reset to defaults</button><span class="fr-small" id="frVoiceTestOut" aria-live="polite"></span></div>
+          <label class="fr-row">Backup voice <select id="frVoice"><option value="">Automatic (by language)</option></select></label>
           <p class="fr-small" id="frVoiceNote"></p>
-          <div class="fr-vcheck"><button type="button" id="frVoiceTest">Test SARA&#39;s voice</button><span class="fr-small" id="frVoiceTestOut" aria-live="polite"></span></div>
           <h4>Memory</h4>
           <div class="fr-mem-modes" role="radiogroup" aria-label="Memory">
             <label><input type="radio" name="frMem" value="off"> Off</label>
@@ -12367,6 +12390,26 @@ def create_app() -> FastAPI:
         let cfg = { max_history_turns: 12, idle_seconds: 60, max_memories: 12, enabled: true };
         let log = sget(sessionStorage, "saraFriendChat", []).slice(-60);       // per tab = per session
         let lang = store("saraFriendLang") || "auto";
+        if (!["auto", "en", "hi", "ur", "hinglish", "roman_ur"].includes(lang)) lang = "auto";
+        // This turn's language as the server resolved it (Auto never locks to the first message).
+        let turnLang = "", turnVoice = "", lastSpoken = "";
+        const LANG_NAME = { auto: "Auto", en: "English", hi: "Hindi", hinglish: "Hinglish", ur: "Urdu", roman_ur: "Roman Urdu" };
+        const VOICE_NAME = { "hi-IN-SwaraNeural": "Swara", "en-IN-NeerjaNeural": "Neerja", "en-IN-NeerjaExpressiveNeural": "Neerja Expressive", "ur-IN-GulNeural": "Gul", "ur-PK-UzmaNeural": "Uzma" };
+        const VOICE_FAM = { "hi-IN-SwaraNeural": "hi", "en-IN-NeerjaNeural": "en", "en-IN-NeerjaExpressiveNeural": "en", "ur-IN-GulNeural": "ur", "ur-PK-UzmaNeural": "ur" };
+        const famOf = (l) => (l === "hi" || l === "hinglish" ? "hi" : l === "ur" || l === "roman_ur" ? "ur" : "en");
+        const speedOf = () => { const v = store("saraFriendSpeed"); return v === "slow" || v === "fast" ? v : "natural"; };
+        const neuralFor = (l) => { const v = store("saraFriendNeural") || ""; return VOICE_FAM[v] === famOf(l) ? v : ({ hi: "hi-IN-SwaraNeural", ur: "ur-IN-GulNeural", en: "en-IN-NeerjaNeural" })[famOf(l)]; };
+        function setTurn(t) {
+          if (!t || !t.lang) return;
+          turnLang = t.lang; turnVoice = neuralFor(t.lang);
+          window.__frTurn = { lang: t.lang, detected: t.detected, source: t.source, voice: turnVoice };
+          paintLangNow();
+        }
+        function paintLangNow() {
+          const el = document.getElementById("frLangNow"); if (!el) return;
+          el.textContent = "Language: " + (lang === "auto" ? "Auto" + (turnLang ? " · now " + LANG_NAME[turnLang] : "") : LANG_NAME[lang] + " (manual)")
+            + " · Voice: " + (VOICE_NAME[turnVoice || neuralFor(lang === "auto" ? "hinglish" : lang)] || "Auto") + " · Speed: " + speedOf();
+        }
         let memMode = store("saraFriendMemMode") || "session";
         let handsFree = false, rec = null, recBusy = false, state = "idle", lastReply = null, idleTimer = null, silent = 0;
         let pendingTool = null, confirmFn = null, speakToken = 0, rearmT = null, convo = 0;
@@ -12523,8 +12566,8 @@ def create_app() -> FastAPI:
         // Hinglish / Roman Urdu (Latin letters) is read best by a Hindi voice: 2+ common Hindi words.
         const isDesi = (text) => scriptLang(text) === "en" && (String(text).match(/\\b(hai|hain|kya|nahi|nahin|aap|mujhe|mera|meri|tum|karo|sunao|acha|accha|theek|yaar|shukriya|janab|bohat|bahut|kahani|ek|ke|ki|ka|ko|se|mein|aur|tha|thi|gaya|gayi|paas|hoon|hun|raha|rahi|kuch|koi|bhi|wala|wali|kaise|kyun|jab|tab|phir|abhi|dil|zindagi)\\b/gi) || []).length >= 2;
         function voiceFor(text) {
-          const sl = scriptLang(text);
-          const want = sl === "ur" ? ["ur"] : (sl === "hi" || isDesi(text)) ? ["hi"] : ["en-in", "en"];
+          const sl = scriptLang(text), fam = famOf(ttsLang(text));
+          const want = sl === "ur" ? ["ur"] : fam === "ur" || fam === "hi" ? ["hi"] : ["en-in", "en"];
           const chosen = voices().find(v => v.voiceURI === store("saraFriendVoice"));
           if (chosen && want.some(w => chosen.lang.toLowerCase().startsWith(w))) return chosen;
           for (const w of want) { const v = voices().find(v => v.lang.toLowerCase().replace("_", "-").startsWith(w)); if (v) return v; }
@@ -12653,12 +12696,17 @@ def create_app() -> FastAPI:
         // reports real time, and an analyser measures the actual signal), so "Speaking" is
         // shown only while sound is really playing. Fallback: the browser's own speech.
         // One voice per language for the whole conversation (no switching between sentences).
-        let convoVoice = "";                       // "en" | "hi" | "ur": fixed once chosen
+        // The voice language of one sentence: its script first, then this turn's language (one voice per
+        // turn, so a reply never hops between readers), then the words themselves.
         const ttsLang = (text) => {
           const sl = scriptLang(text);
           if (sl === "ur") return "ur";             // Urdu script needs the Urdu reader
-          if (sl === "hi" || isDesi(text) || lang === "hi") { if (convoVoice !== "ur") convoVoice = "hi"; return "hi"; }
-          return convoVoice === "hi" ? "hi" : (convoVoice = convoVoice || "en", "en");   // Hinglish chat keeps her Hindi voice
+          if (sl === "hi") return "hi";
+          const t = turnLang || (lang !== "auto" ? lang : "");
+          if (t === "ur" || t === "roman_ur") return "roman_ur";
+          if (t === "hi" || t === "hinglish") return "hinglish";
+          if (t === "en") return "en";
+          return isDesi(text) ? "hinglish" : "en";
         };
         let voiceAudio = null, voiceFetch = null, unlocked = false, fctx = null, analyser = null, routed = null, liveLevel = 0;
         const diag = window.__frVoiceDiag = { engine: "", tts_status: 0, bytes: 0, playing: false, seconds: 0, peak: 0, error: "" };
@@ -12719,7 +12767,7 @@ def create_app() -> FastAPI:
         // Fetch one neural clip. Resolves a Blob or { fail: status }. Several may be in flight:
         // the next sentence's clip is fetched while the current one plays.
         const clipFetches = new Set();
-        const ttsUrl = (text, stream) => { const q = new URLSearchParams({ text, lang: ttsLang(text), gender: "female", style: "friend" }); if (stream) q.set("stream", "1"); return "/tts?" + q; };
+        const ttsUrl = (text, stream) => { const l = ttsLang(text); const q = new URLSearchParams({ text, lang: l, gender: "female", style: "friend", voice: neuralFor(l), speed: speedOf() }); if (stream) q.set("stream", "1"); diag.voice = neuralFor(l); diag.voice_lang = l; return "/tts?" + q; };
         function fetchClip(text) {
           const ctl = new AbortController(); clipFetches.add(ctl);
           return fetch(ttsUrl(text), { signal: ctl.signal })
@@ -12781,7 +12829,7 @@ def create_app() -> FastAPI:
             window.__frUtter = u;                    // keep a reference: Chrome drops events of collected utterances
             if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
             else if (scriptLang(piece) === "hi") u.lang = "hi-IN";
-            u.rate = 0.95 * (parseFloat(store("saraFriendRate") || "1") || 1);   // calm, not rushed
+            u.rate = 0.95 * ({ slow: 0.88, natural: 1, fast: 1.12 })[speedOf()];   // calm, not rushed
             u.onstart = () => { if (token !== speakToken) return; started = true; diag.engine = "browser"; diag.playing = true; window.__frSpoke = (window.__frSpoke || 0) + 1; if (onStart) onStart(); setState("speaking"); capRun(u.rate); };
             u.onboundary = (e) => { if (e && e.name !== "sentence") capTo((e.charIndex || 0) + (e.charLength || 0), null, true); };
             u.onend = () => finish(token === speakToken ? "ok" : "stopped");
@@ -13163,8 +13211,16 @@ def create_app() -> FastAPI:
         window.__frMusic = music;
 
         // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
-        const recLang = () => (lang === "hi" ? "hi-IN" : lang === "ur" ? "ur-PK" : lang === "en" ? "en-IN"
-          : ((document.getElementById("langSelect") || {}).value || "en-IN"));
+        // Browser speech recognition hears ONE language at a time (no reliable auto-detect). Manual
+        // setting wins; in Auto the mic follows the conversation's current language, and saying
+        // "English mein baat karo" / "speak Hindi" switches it for the next turn.
+        const recLang = () => {
+          const l = lang !== "auto" ? lang : turnLang;
+          if (l === "en") return "en-IN";
+          if (l === "ur" || l === "roman_ur") return "ur-PK";
+          if (l === "hi" || l === "hinglish") return "hi-IN";
+          return (document.getElementById("langSelect") || {}).value || "hi-IN";
+        };
         // The dashboard assistant is suspended by the audio session while Friend owns
         // it, so Friend no longer pauses / resumes SARA's mic itself.
         function pauseMainMic() { claimAudio(); }
@@ -13271,7 +13327,9 @@ def create_app() -> FastAPI:
           const now = Date.now();
           if (opts.voice && text === lastSent.text && now - lastSent.t < 1200) return;   // one spoken utterance, one reply
           lastSent = { text, t: now };
-          push("user", text);
+          push("user", text, opts.voice ? { spoken: true } : null);
+          lastSpoken = opts.voice ? text : "";
+          const fix = $("frCapFix"); if (fix) fix.hidden = !opts.voice;
           const m = REMEMBER.exec(text);
           if (m) {
             const r = addMemory(m[1]);
@@ -13289,7 +13347,7 @@ def create_app() -> FastAPI:
           const mine = convo;
           setState("thinking"); typing(true);
           let j = null, spk = null, seg = null, full = "", liveEl = null;
-          const body = JSON.stringify({ message: text, lang, memories: loadMem(), camera: !!(window.saraCam && window.saraCam.isOpen), music: music.context(),
+          const body = JSON.stringify({ message: text, lang, prev_lang: turnLang, voice: store("saraFriendNeural") || "", input: opts.voice ? "voice" : "text", memories: loadMem(), camera: !!(window.saraCam && window.saraCam.isOpen), music: music.context(),
             history: log.slice(0, -1).slice(-(cfg.max_history_turns || 12) * 2).map(x => ({ role: x.role === "user" ? "user" : "model", text: x.text })) });
           try {
             // Streamed: SARA starts speaking at the first complete sentence while Gemini is still writing.
@@ -13307,6 +13365,7 @@ def create_app() -> FastAPI:
                   const line = rest.slice(0, nl).trim(); rest = rest.slice(nl + 1);
                   let ev = null; try { ev = line ? JSON.parse(line) : null; } catch (e) { ev = null; }
                   if (!ev) continue;
+                  if (ev.t === "meta") { if (mine === convo) setTurn(ev.turn); continue; }
                   if (ev.t === "done") { j = ev; continue; }
                   if (ev.t !== "delta" || mine !== convo) continue;
                   full += ev.text || "";
@@ -13327,6 +13386,7 @@ def create_app() -> FastAPI:
           if (mine !== convo) { if (j && j.text && j.status !== "action") push("sara", j.text, { err: !j.ok }); return; }   // closed meanwhile: show, never speak
           typing(false);
           if (!j) { if (spk) stopSpeaking(); setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); music.releaseMic(); return; }
+          if (j.turn) setTurn(j.turn);
           if (j.status === "action" && j.action) { await runAction(j.action, text); return; }
           const actions = (j.suggest || []).map(s => ({ label: s.label, action: s }));
           music.setOffer(j.ok ? j.music_offer || "" : "");
@@ -13439,8 +13499,13 @@ def create_app() -> FastAPI:
           const hasUr = voices().some(v => /^ur/i.test(v.lang));
           $("frVoiceNote").textContent = !synth ? "This browser can't speak replies; they're shown as text."
             : hasUr ? "" : "No Urdu voice on this device: Urdu-script replies use SARA's online voice. Hindi/Hinglish/Roman Urdu use a Hindi voice.";
-          $("frRate").value = store("saraFriendRate") || "1"; $("frRateOut").textContent = (+$("frRate").value).toFixed(1) + "×";
+          const nv = $("frNeural"), curN = store("saraFriendNeural") || "";
+          nv.replaceChildren(new Option("Auto (recommended for each language)", ""), ...Object.keys(VOICE_NAME).map(k => new Option(VOICE_NAME[k] + " · " + ({ hi: "Hindi / Hinglish", en: "English", ur: "Urdu / Roman Urdu" })[VOICE_FAM[k]], k)));
+          nv.value = curN; $("frSetLang").value = lang;
+          $("frSpeed").querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.speed === speedOf())));
+          paintLangNow();
         }
+        function setLang(v) { lang = v; store("saraFriendLang", v); $("frLang").value = v; $("frSetLang").value = v; if (v !== "auto") { turnLang = v; turnVoice = neuralFor(v); } paintLangNow(); }
         if (synth && "onvoiceschanged" in synth) synth.addEventListener("voiceschanged", () => { if (!win.hidden) voicesUi(); });
         $("frForm").addEventListener("submit", (e) => { e.preventDefault(); unlockVoice(); const t = input.value; input.value = ""; input.style.height = ""; send(t); });
         input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("frForm").requestSubmit ? $("frForm").requestSubmit() : $("frForm").dispatchEvent(new Event("submit", { cancelable: true })); } });
@@ -13473,7 +13538,13 @@ def create_app() -> FastAPI:
         $("frVoiceTest").addEventListener("click", async () => {
           const out = $("frVoiceTestOut"); out.textContent = "Playing…";
           unlockVoice();
-          const ok = await speak(lang === "en" ? "Hi! This is SARA. Can you hear me clearly?" : "Hi! Main SARA hoon. Meri awaaz saaf aa rahi hai?", true);
+          const sel = store("saraFriendNeural") || "", f = VOICE_FAM[sel];
+          const tl = lang !== "auto" ? lang : f ? (f === "hi" ? "hinglish" : f) : (turnLang || "hinglish");
+          const SAMPLE = { en: "Hi! This is SARA. Can you hear me clearly?", hinglish: "Hi! Main SARA hoon. Meri awaaz saaf aa rahi hai?",
+                           hi: "नमस्ते! मैं सारा हूँ। मेरी आवाज़ साफ़ आ रही है?", ur: "السلام علیکم! میں سارہ ہوں۔ میری آواز صاف آ رہی ہے؟", roman_ur: "Assalam o alaikum! Main SARA hoon. Meri awaaz saaf aa rahi hai?" };
+          const keep = turnLang; turnLang = tl; turnVoice = neuralFor(tl); paintLangNow();
+          const ok = await speak(SAMPLE[tl] || SAMPLE.hinglish, true);
+          turnLang = keep;
           const d = window.__frVoiceDiag || {};
           out.textContent = ok && d.engine === "neural" ? "✓ Online voice played " + d.seconds + " s (signal level " + (d.peak || "n/a") + "). If you heard nothing, check the device volume."
             : ok ? "✓ Browser voice spoke (this browser can't report the sound level). If you heard nothing, check the device volume."
@@ -13501,11 +13572,16 @@ def create_app() -> FastAPI:
         replayBtn.addEventListener("click", () => { if (lastReply) speak(lastReply, true); });
         stopBtn.addEventListener("click", stopConversation);
         $("frQuick").addEventListener("click", (e) => { const b = e.target.closest("[data-say]"); if (b) { unlockVoice(); const q = QUICK[b.dataset.say]; send(lang === "en" ? q[1] : q[0]); } });
-        $("frLang").addEventListener("change", (e) => { lang = e.target.value; store("saraFriendLang", lang); });
+        $("frLang").addEventListener("change", (e) => setLang(e.target.value));
+        $("frSetLang").addEventListener("change", (e) => setLang(e.target.value));
+        $("frNeural").addEventListener("change", (e) => { store("saraFriendNeural", e.target.value); const f = VOICE_FAM[e.target.value]; if (f && lang === "auto") turnLang = f === "hi" ? "hinglish" : f; turnVoice = neuralFor(turnLang || "hinglish"); paintLangNow(); });
+        $("frSpeed").addEventListener("click", (e) => { const b = e.target.closest("[data-speed]"); if (!b) return; store("saraFriendSpeed", b.dataset.speed); voicesUi(); });
+        $("frSetReset").addEventListener("click", () => { ["saraFriendNeural", "saraFriendSpeed", "saraFriendVoice"].forEach(k => store(k, "")); setLang("auto"); turnLang = ""; turnVoice = ""; voicesUi(); $("frVoiceTestOut").textContent = "Defaults restored: Auto language, recommended voices, Natural speed."; });
+        $("frCapFix").addEventListener("click", () => { const t = lastSpoken; stopSpeaking(); setMode("text"); input.value = t; input.focus(); $("frCapFix").hidden = true; });
         $("frSetBtn").addEventListener("click", () => { closeModeMenu(); const s = $("frSettings"); s.hidden = !s.hidden; $("frSetBtn").setAttribute("aria-expanded", String(!s.hidden)); if (!s.hidden) { renderMem(); voicesUi(); } });
         $("frSetClose").addEventListener("click", () => { $("frSettings").hidden = true; $("frSetBtn").setAttribute("aria-expanded", "false"); });
         $("frVoice").addEventListener("change", (e) => store("saraFriendVoice", e.target.value));
-        $("frRate").addEventListener("input", (e) => { store("saraFriendRate", e.target.value); $("frRateOut").textContent = (+e.target.value).toFixed(1) + "×"; });
+
         document.querySelectorAll('input[name="frMem"]').forEach(r => r.addEventListener("change", () => setMemMode(r.value)));
         $("frMemAdd").addEventListener("submit", (e) => { e.preventDefault(); const r = addMemory($("frMemNew").value); if (r === "ok") $("frMemNew").value = ""; else $("frMemNew").setCustomValidity(r === "sensitive" ? "Passwords, PINs, keys and exact locations can't be saved." : "Memory is off."); $("frMemNew").reportValidity(); setTimeout(() => $("frMemNew").setCustomValidity(""), 2000); });
         $("frMemClear").addEventListener("click", () => { try { localStorage.removeItem("saraFriendMem"); sessionStorage.removeItem("saraFriendMem"); } catch (e) {} renderMem(); });
@@ -15062,7 +15138,8 @@ def create_app() -> FastAPI:
         return {"ok": True, "message": ev.message, "id": ev.id}
 
     @app.get("/tts")
-    async def tts(text: str, lang: str = "en", gender: str = "female", style: str = "", stream: int = 0):
+    async def tts(text: str, lang: str = "en", gender: str = "female", style: str = "", stream: int = 0,
+                  voice: str = "", speed: str = ""):
         """Render text to a neural-voice MP3 (Edge TTS).
 
         Returns 503 if neural TTS is unavailable (not installed or no network)
@@ -15077,7 +15154,23 @@ def create_app() -> FastAPI:
         if is_cloud:
             text = text[:_MAX_TTS_CHARS]
         style = "friend" if style == "friend" else ""
-        key = (text, lang, gender, style, speech_settings())   # new speed/volume -> fresh audio
+        if style == "friend":
+            # SARA Friend: the display text stays as written; the voice gets speech text (no markdown or
+            # emoji, Roman Hindi/Urdu in the script its reader pronounces) and a voice of that language.
+            from . import friend_lang as _fl
+            from .neural_tts import FRIEND_SPEEDS, FRIEND_VOICES
+
+            if lang in _fl.LANGS:
+                text = _fl.speech_text(text, lang)
+            fam = _fl.tts_voice_lang(lang)
+            voice = voice if FRIEND_VOICES.get(voice, ("",))[0] == fam else ""
+            speed = speed if speed in FRIEND_SPEEDS else "natural"
+            lang = fam
+            if not text.strip():
+                return Response(status_code=204)
+        else:
+            voice, speed = "", ""
+        key = (text, lang, gender, style, voice, speed, speech_settings())   # new speed/volume -> fresh audio
         cached = _tts_cache.get(key)
         if cached is not None:
             return Response(content=cached, media_type="audio/mpeg")
@@ -15088,7 +15181,7 @@ def create_app() -> FastAPI:
 
             from .neural_tts import synthesize_stream
 
-            gen = synthesize_stream(text, lang=lang, gender=gender, style=style)
+            gen = synthesize_stream(text, lang=lang, gender=gender, style=style, voice=voice, speed=speed)
             try:
                 head = await gen.__anext__()
             except Exception:  # noqa: BLE001
@@ -15108,7 +15201,7 @@ def create_app() -> FastAPI:
 
             return StreamingResponse(body(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
         try:
-            audio = await synthesize(text, lang=lang, gender=gender, style=style)
+            audio = await synthesize(text, lang=lang, gender=gender, style=style, voice=voice, speed=speed)
         except Exception:  # noqa: BLE001
             return Response(status_code=503)
         if len(_tts_cache) < _TTS_CACHE_MAX:

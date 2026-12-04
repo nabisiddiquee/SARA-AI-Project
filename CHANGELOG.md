@@ -5,6 +5,25 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ---
 
+## 2026-12-04 · SARA Friend natural voice, pronunciation and automatic language switching
+
+**Root causes**
+- *Voice locked to the first language*: the browser fixed SARA's voice the first time it spoke (`convoVoice`), so a chat that began in Hinglish kept the Hindi voice for English replies, and vice versa.
+- *Wrong pronunciation*: Hinglish / Roman Urdu replies reached the Hindi and Urdu neural voices in Latin letters, which they read with English letter-to-sound rules ("hai" -> "hay"). Roman Urdu was voiced by the Hindi voice.
+- *Wrong reply language*: most Latin-script messages counted as English unless 2+ words of a short list matched; there was no per-turn language and no context for short replies ("ok", "haan").
+- *Misheard words*: browser speech recognition hears one language at a time; the mic stayed on the dashboard's language whatever was being spoken.
+
+**Fixes**
+- New `friend_lang.py`: per-turn detection of English, Hindi, Hinglish, Urdu and Roman Urdu from script and large word lists; explicit requests ("Can we speak in English?", "Urdu mein baat karo"); short or ambiguous messages keep the previous turn's language; a manual setting always wins. No AI call.
+- The server resolves each turn's language and voice, tells Gemini to answer in it, and reports it first in the stream (`{"t":"meta","turn":...}`).
+- Speech text is separate from display text: `/tts` (Friend) removes markdown, links and emoji, and writes Roman Hindi in Devanagari for Swara and Roman Urdu in Urdu script for Gul. Names, numbers and English words are kept; ambiguous words ("main", "to", "hi") convert only between Hindi words.
+- One voice per turn, chosen by language: Swara (Hindi/Hinglish), Neerja (English), Gul (Urdu/Roman Urdu); optional Neerja Expressive or Uzma. Browser voice remains the fallback.
+- Mic language follows the conversation in Auto (en-IN / hi-IN / ur-PK) or the manual setting. Spoken Devanagari from the Hindi recognizer is answered in Hinglish.
+- Prompt: understand meaning, not keywords; read misheard speech charitably and ask when unclear; accept corrections; everyday (not bookish) Hindi/Urdu; no repeated stock phrases; new examples.
+- Settings: Language (Auto default, Hinglish, Hindi, English, Urdu, Roman Urdu), voice (Auto recommended + 5 voices), speed (Slow / Natural / Fast), current language and voice, Test voice per language, Reset to defaults. "✎ Edit" puts a misheard voice message into the text box.
+
+**Tests**: `tests/test_friend_lang.py` (30 sentences in 5 languages, switching, overrides, speech text, server wiring), `tests/e2e/test_friend_lang_e2e.py` (voice per turn Hindi -> English -> Urdu -> Hinglish, manual override, settings, edit).
+
 ## 2026-12-04
 
 ### SARA Friend: low-latency voice, natural conversation and smart music playback (branch `feature/sara-friend-fast-voice-smart-music`)

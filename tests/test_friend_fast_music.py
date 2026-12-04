@@ -193,7 +193,7 @@ def test_stream_endpoint_sends_ndjson_and_a_music_offer(client, gemini):
     r = client.post("/friend/chat/stream", json={"message": "Aaj mood off hai", "lang": "auto"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
     lines = [json.loads(x) for x in r.text.strip().split("\n")]
-    assert [x["t"] for x in lines] == ["delta", "delta", "done"]
+    assert [x["t"] for x in lines] == ["meta", "delta", "delta", "done"]
     assert lines[-1]["ok"] and lines[-1]["text"] == "Arey, kya hua? Kuch halka sa music sunoge?"
     assert lines[-1]["music_offer"] == "relaxing"
 

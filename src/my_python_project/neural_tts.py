@@ -30,6 +30,19 @@ _VOICES = {
 
 _DEFAULT = _VOICES[("en", "female")]
 
+# SARA Friend's selectable neural voices (all free Edge voices, all feminine): voice -> (family, label).
+# A chosen voice is used only for its own language family, so a Hindi sentence never goes to an
+# English reader (and vice versa).
+FRIEND_VOICES = {
+    "hi-IN-SwaraNeural": ("hi", "Swara (Hindi)"),
+    "en-IN-NeerjaNeural": ("en", "Neerja (English)"),
+    "en-IN-NeerjaExpressiveNeural": ("en", "Neerja Expressive (English)"),
+    "ur-IN-GulNeural": ("ur", "Gul (Urdu)"),
+    "ur-PK-UzmaNeural": ("ur", "Uzma (Urdu, Pakistan)"),
+}
+# Friend speaking speed: Natural is Edge's own pace (the voices sound rushed when sped up).
+FRIEND_SPEEDS = {"slow": "-12%", "natural": "+0%", "fast": "+12%"}
+
 
 def speech_settings() -> tuple[str, str]:
     """Speaking rate and volume for edge-tts, e.g. ("+25%", "+50%").
@@ -56,7 +69,7 @@ def pick_voice(lang: str, gender: str) -> str:
     return _VOICES.get((lang, gender), _DEFAULT)
 
 
-async def synthesize(text: str, *, lang: str = "en", gender: str = "female", style: str = "") -> bytes:
+async def synthesize(text: str, *, lang: str = "en", gender: str = "female", style: str = "", voice: str = "", speed: str = "") -> bytes:
     """Render ``text`` to MP3 audio bytes with an Edge neural voice.
 
     Raises ``RuntimeError`` if ``edge-tts`` is not installed; other exceptions
@@ -70,12 +83,12 @@ async def synthesize(text: str, *, lang: str = "en", gender: str = "female", sty
             'python -m pip install -e ".[neural]"'
         ) from e
 
-    voice = pick_voice(lang, gender)
+    voice = voice if voice in FRIEND_VOICES or voice in _VOICES.values() else pick_voice(lang, gender)
     rate, volume = speech_settings()
     if str(lang).lower().startswith("ar"):
         rate = "-10%"          # Arabic (Bismillah / duas): calm and clear, not rushed
     elif style == "friend":
-        rate = "+0%"           # SARA Friend: an unhurried, conversational pace
+        rate = FRIEND_SPEEDS.get(speed, "+0%")           # SARA Friend: an unhurried, conversational pace
     async def render(vol: str) -> bytes:
         chunks: list[bytes] = []
         async for chunk in edge_tts.Communicate(text, voice, rate=rate, volume=vol).stream():
@@ -94,18 +107,18 @@ async def synthesize(text: str, *, lang: str = "en", gender: str = "female", sty
     return audio
 
 
-async def synthesize_stream(text: str, *, lang: str = "en", gender: str = "female", style: str = ""):
+async def synthesize_stream(text: str, *, lang: str = "en", gender: str = "female", style: str = "", voice: str = "", speed: str = ""):
     """Like ``synthesize`` but yields MP3 chunks as Edge produces them, so playback can begin
     after the first chunk (~0.8 s) instead of after the whole clip. Falls back to normal volume
     if the boosted render fails before any audio arrives."""
     import edge_tts  # type: ignore
 
-    voice = pick_voice(lang, gender)
+    voice = voice if voice in FRIEND_VOICES or voice in _VOICES.values() else pick_voice(lang, gender)
     rate, volume = speech_settings()
     if str(lang).lower().startswith("ar"):
         rate = "-10%"
     elif style == "friend":
-        rate = "+0%"
+        rate = FRIEND_SPEEDS.get(speed, "+0%")
     for vol in ((volume, "+0%") if volume != "+0%" else ("+0%",)):
         got = False
         try:
