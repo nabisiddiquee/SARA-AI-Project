@@ -295,8 +295,9 @@ def test_friend_camera_chip_in_both_themes(browser, base_url, auth_state, theme)
 def test_gemini_errors_show_specific_messages(browser, base_url, auth_state):
     page = _page(browser, base_url, auth_state, 390, 844)
     msg = "Gemini rejected the server's API key. The admin needs to check GEMINI_API_KEY."
-    page.context.route("**/friend/chat", lambda r: r.fulfill(status=502, content_type="application/json",
-                                                               body=json.dumps({"ok": False, "status": "auth", "text": msg})))
+    for path in ("**/friend/chat", "**/friend/chat/stream"):
+        page.context.route(path, lambda r: r.fulfill(status=502, content_type="application/json",
+                                                     body=json.dumps({"ok": False, "status": "auth", "text": msg})))
     _open_friend(page)
     _send(page, "hello")
     page.wait_for_selector("#frMsgs .fr-msg.sara.err")

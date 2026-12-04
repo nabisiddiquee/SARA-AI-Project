@@ -92,3 +92,30 @@ async def synthesize(text: str, *, lang: str = "en", gender: str = "female", sty
     if not audio and volume != "+0%":
         audio = await render("+0%")
     return audio
+
+
+async def synthesize_stream(text: str, *, lang: str = "en", gender: str = "female", style: str = ""):
+    """Like ``synthesize`` but yields MP3 chunks as Edge produces them, so playback can begin
+    after the first chunk (~0.8 s) instead of after the whole clip. Falls back to normal volume
+    if the boosted render fails before any audio arrives."""
+    import edge_tts  # type: ignore
+
+    voice = pick_voice(lang, gender)
+    rate, volume = speech_settings()
+    if str(lang).lower().startswith("ar"):
+        rate = "-10%"
+    elif style == "friend":
+        rate = "+0%"
+    for vol in ((volume, "+0%") if volume != "+0%" else ("+0%",)):
+        got = False
+        try:
+            async for chunk in edge_tts.Communicate(text, voice, rate=rate, volume=vol).stream():
+                if chunk["type"] == "audio" and chunk["data"]:
+                    got = True
+                    yield chunk["data"]
+        except Exception:  # noqa: BLE001
+            if got:
+                raise
+        if got:
+            return
+    raise RuntimeError("no audio")

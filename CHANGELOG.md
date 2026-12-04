@@ -5,6 +5,53 @@ Each entry lists the commit so you can see the exact code with `git show <commit
 
 ---
 
+## 2026-12-04
+
+### SARA Friend: low-latency voice, natural conversation and smart music playback (branch `feature/sara-friend-fast-voice-smart-music`)
+
+- **Latency root causes (from the code path):** every Friend message built and closed a new Gemini
+  client (a fresh DNS + TLS handshake per turn); the reply was requested in one piece, so nothing could
+  be spoken until Gemini had written all of it; TTS started only after the whole reply arrived, and the
+  "rest" of the reply was synthesized as one large clip; speech recognition waited for the recognizer's
+  own `onend` after the final words; Gemini thinking models spent time "thinking" on casual chat.
+- **Fixes:** one long-lived Gemini client per process (`friend._shared_client`, retried once if closed);
+  `POST /friend/warm` opens the connection when Friend opens (free `models.get`, throttled, never
+  generates); minimal thinking for chat (`thinking_level=minimal` / `thinking_budget=0`, dropped
+  automatically if a model rejects it; `SARA_FRIEND_THINKING=default` restores the model default);
+  new `POST /friend/chat/stream` streams the reply as NDJSON; the browser cuts it into sentences and
+  fetches each sentence's voice while the previous one plays; the first clip uses `GET /tts?stream=1`
+  (progressive MP3: sound at Edge's first chunk, measured 0.8-1.0 s instead of 1.2-2.6 s for the whole
+  clip; Safari/iOS keep the fully fetched clip); final speech results are acted on at once (and words
+  unchanged for 1.4 s count as final on slow phones); one spoken utterance can never trigger two replies.
+  Prompt asks for a short first sentence so the voice can start early.
+- **Natural friend:** new tone examples ("Aur SARA, kya chal raha hai?" -> "Bas badhiya! Tum batao..."),
+  no repeated questions, honest about being an AI; mood-aware music offers ("Kuch halka sa music sunoge?").
+- **Music (authorized, keyless, free):** `friend_music.py` searches **Apple's iTunes Search API**
+  (official 30-second previews, album art, Apple Music link) and the **Audius open API** (full tracks
+  the artists upload, for relaxing / instrumental / lo-fi). No scraping, no DRM workaround, no paid API.
+  `GET /friend/music/search`. Previews are labelled as previews, in the card and once in speech.
+- **Deterministic music commands (no Gemini call):** play by artist / song / mood (romantic, relaxing,
+  old Hindi, motivational, sad, instrumental, happy, sufi), next, previous, "ye gana accha nahi hai",
+  pause, resume ("wapas gana chalao"), stop, volume up/down, shuffle, repeat, "kaunsa gana hai" in
+  Hinglish, English, Hindi, Urdu and Roman Urdu. Bare controls ("pause karo", "next") count only while
+  music is loaded; "ek ghazal sunao" / "gaane sunna pasand hai" stay conversation. Accepting SARA's
+  offer ("haan, chalao") plays the offered mood; music never starts on its own. Mood/artist preferences
+  are remembered for the session.
+- **Now playing card** inside Friend (only while a track is loaded): artwork, title, artist, source and
+  link, progress/seek, previous / play-pause / next, expandable queue with volume, shuffle, repeat and
+  stop; lock-screen controls through the Media Session API. Playback is claimed only after the audio
+  element reports "playing"; failing tracks are skipped; autoplay blocks and missing results are told
+  honestly.
+- **Audio coordination:** the music pauses while the mic listens (lyrics are never heard as commands) and
+  resumes after the reply; it ducks to ~18% under SARA's voice (iOS, which ignores element volume, pauses
+  instead); a user's own pause or stop is never undone; hands-free doesn't re-open the mic over music;
+  Friend music stops Radio / Quran / dashboard media and vice versa; it stops when Friend closes.
+- **Rate limit:** `/tts` has its own per-IP limit (`SARA_TTS_RATE_LIMIT`, default 90/min in cloud)
+  because Friend now speaks sentence by sentence; Gemini endpoints keep `SARA_HEAVY_RATE_LIMIT`.
+- **Tests:** `tests/test_friend_fast_music.py` (routing, streaming, shared client, thinking fallback,
+  providers, endpoints, streaming TTS) and `tests/e2e/test_friend_music_e2e.py` (real browser playback,
+  controls, ducking, mic pause/resume, mood offer); existing Friend e2e stubs also cover the stream endpoint.
+
 ## 2026-12-02
 
 ### SARA Friend: audible verified voice, natural personality, minimal voice screen (branch `fix/sara-natural-voice-companion`)

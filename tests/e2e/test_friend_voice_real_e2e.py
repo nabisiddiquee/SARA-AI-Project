@@ -65,6 +65,7 @@ def _voice_page(browser, base_url, auth_state, *, init="", reply="Hello friend, 
             route.fulfill(body=json.dumps({"ok": True, "status": "ok", "text": reply}), content_type="application/json")
 
     page.context.route("**/friend/chat", chat)
+    page.context.route("**/friend/chat/stream", chat)
     wav = _wav(seconds=4)
     page.context.route("**/tts?*", lambda r: r.fulfill(body=wav, content_type="audio/wav"))
     page.context.route("**/run?*", lambda r: r.fulfill(
@@ -219,7 +220,7 @@ def test_blocked_playback_shows_a_clear_error(browser, base_url, auth_state):
     _only_chromium(browser)
     block = DEAD_SYNTH + """
 const P = HTMLMediaElement.prototype.play;
-HTMLMediaElement.prototype.play = function () { if (String(this.src).startsWith('blob:')) return Promise.reject(new DOMException('blocked', 'NotAllowedError')); return P.call(this); };"""
+HTMLMediaElement.prototype.play = function () { if (String(this.src).startsWith('blob:') || String(this.src).includes('/tts?')) return Promise.reject(new DOMException('blocked', 'NotAllowedError')); return P.call(this); };"""
     page = _voice_page(browser, base_url, auth_state, init=block)
     _open_friend(page)
     _send(page, "hi")

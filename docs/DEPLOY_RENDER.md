@@ -97,7 +97,8 @@ git-ignored `.env` (see `.env.example`).
 | `SARA_SECRET_KEY` | random per process | Signs login cookies. Set it so logins survive restarts |
 | `ANTHROPIC_API_KEY` | none | Claude API key (`OPENAI_API_KEY` + `AI_PROVIDER=openai` also work) |
 | `SARA_RATE_LIMIT` | `600` cloud / `0` local | Requests per minute per client, all routes (`0` = off) |
-| `SARA_HEAVY_RATE_LIMIT` | `30` cloud / `0` local | Per minute per client for `/run`, `/tts` and lookup endpoints |
+| `SARA_HEAVY_RATE_LIMIT` | `30` cloud / `0` local | Per minute per client for `/run`, Friend chat and lookup endpoints |
+| `SARA_TTS_RATE_LIMIT` | `90` cloud / `0` local | Per minute per client for `/tts` (free neural voice; Friend speaks sentence by sentence) |
 | `SARA_AI_DAILY_LIMIT` | `300` cloud / `0` local | AI commands per UTC day across all users. Caps API spend |
 | `PORT` | `10000` (Docker), `1309` (CLI) | Port to listen on. Render sets it |
 | `SARA_CITY` | none | Default city for weather |

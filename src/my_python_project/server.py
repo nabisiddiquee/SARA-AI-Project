@@ -401,6 +401,10 @@ def create_app() -> FastAPI:
         security.env_int("SARA_RATE_LIMIT", 600 if is_cloud else 0), 60)
     heavy_limit = security.SlidingWindowLimiter(
         security.env_int("SARA_HEAVY_RATE_LIMIT", 30 if is_cloud else 0), 60)
+    # Neural TTS is free (Edge voices) and SARA Friend now speaks sentence by sentence (one short clip
+    # per sentence group), so it gets its own, larger per-IP budget instead of sharing the AI one.
+    tts_limit = security.SlidingWindowLimiter(
+        security.env_int("SARA_TTS_RATE_LIMIT", 90 if is_cloud else 0), 60)
     # Global daily cap on requests that may call the paid AI API.
     ai_budget = security.DailyBudget(
         security.env_int("SARA_AI_DAILY_LIMIT", 300 if is_cloud else 0))
@@ -408,7 +412,8 @@ def create_app() -> FastAPI:
     # Endpoints that call an AI model or a third-party service.
     _heavy_paths = {"/run", "/tts", "/remote/say", "/ac/ask", "/profile/lookup",
                     "/news/article", "/yt/search", "/geo/reverse", "/radio/stations",
-                    "/maps/route", "/friend/chat", "/friend/vision", "/friend/diagnose"}
+                    "/maps/route", "/friend/chat", "/friend/chat/stream", "/friend/vision", "/friend/diagnose",
+                    "/friend/music/search"}
     _ai_paths = {"/run", "/remote/say", "/ac/ask"}
     _max_body = 1_000_000 if is_cloud else 0       # bytes; 0 = no limit
 
@@ -497,7 +502,7 @@ def create_app() -> FastAPI:
                 status_code=403,
             )
         if path in _heavy_paths:
-            ok, retry = heavy_limit.hit(ip)
+            ok, retry = (tts_limit if path == "/tts" else heavy_limit).hit(ip)
             if not ok:
                 return _too_many(retry)
             if path in _ai_paths and request.method == "POST" and not ai_budget.take():
@@ -713,27 +718,91 @@ def create_app() -> FastAPI:
                                  "text_hi": _friend._msg("quota", "hi")}, status_code=429)
         return None
 
-    @app.post("/friend/chat")
-    async def friend_chat(request: Request):
-        from starlette.concurrency import run_in_threadpool
-
+    async def _friend_body(request: Request):
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
             body = None
         if not isinstance(body, dict):
-            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+            return None, None, None, None, JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
         message = " ".join(str(body.get("message") or "").split())[:_friend.MAX_MESSAGE_CHARS]
         if not message:
-            return JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
+            return None, None, None, None, JSONResponse({"ok": False, "status": "bad_request"}, status_code=400)
         lang = str(body.get("lang") or "auto")
         lang = lang if lang in _friend.LANGS else "auto"
-        action = _friend.route_message(message)
+        music = body.get("music") if isinstance(body.get("music"), dict) else None
+        action = _friend.route_message(message, music)
         if action and action.get("type") == "maps" and action.get("action") == "search":
             action["google_url"] = _nav.search_url(action["query"])
         if action and action.get("type") != "suggest_travel":
-            # A tool request: the browser runs it with SARA's existing handlers. No AI call.
-            return {"ok": True, "status": "action", "action": action, "lang": _friend.detect_language(message)}
+            # A tool / music request: the browser runs it with SARA's existing handlers. No AI call.
+            return body, message, lang, action, {"ok": True, "status": "action", "action": action,
+                                                 "lang": _friend.detect_language(message)}
+        return body, message, lang, action, None
+
+    @app.post("/friend/chat/stream")
+    async def friend_chat_stream(request: Request):
+        """Like /friend/chat, but the reply streams as NDJSON lines while Gemini writes it:
+        {"t":"delta","text":...} ... then {"t":"done", ok, status, text, ...}. Actions (tools, music)
+        answer at once with the plain JSON of /friend/chat, without any AI call."""
+        from fastapi.responses import StreamingResponse
+        from starlette.concurrency import iterate_in_threadpool
+
+        body, message, lang, action, early = await _friend_body(request)
+        if early is not None:
+            return early
+        gate = _friend_gate(request, _friend_budget)
+        if gate is not None:
+            return gate
+        t0 = perf_counter()
+        events = _friend.chat_stream(message, history=body.get("history"), lang=lang,
+                                     memories=body.get("memories"),
+                                     mode="camera" if body.get("camera") else "", settings=_friend_settings)
+
+        def lines():
+            for kind, data in events:
+                if kind == "delta":
+                    yield json.dumps({"t": "delta", "text": data}, ensure_ascii=False) + "\n"
+                    continue
+                out = {"t": "done", "ok": data.ok, "status": data.status, "text": data.text, **data.meta,
+                       "server_ms": round((perf_counter() - t0) * 1000)}
+                if data.ok:
+                    offer = _friend.music_offer(message, data.text)
+                    if offer:
+                        out["music_offer"] = offer
+                if action:
+                    out["suggest"] = [{"type": "open", "app": "maps", "label": "Open Maps"}]
+                yield json.dumps(out, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(iterate_in_threadpool(lines()), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/friend/warm")
+    def friend_warm():
+        threading.Thread(target=_friend.warm, args=(_friend_settings,), daemon=True).start()
+        return {"ok": True}
+
+    _music_cool = _friend.Cooldown(0.4)
+
+    @app.get("/friend/music/search")
+    async def friend_music_search(request: Request, q: str = "", mood: str = "", limit: int = 15):
+        """Playable tracks from authorized, keyless sources (Apple previews, Audius full tracks)."""
+        from starlette.concurrency import run_in_threadpool
+
+        from . import friend_music
+
+        if _music_cool.wait_left(_ip(request)) > 0:
+            return JSONResponse({"ok": False, "tracks": [], "error": "rate_limited"}, status_code=429)
+        res = await run_in_threadpool(friend_music.search, q[:80], mood[:20], max(1, min(limit, 30)))
+        return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+    @app.post("/friend/chat")
+    async def friend_chat(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        body, message, lang, action, early = await _friend_body(request)
+        if early is not None:
+            return early
         gate = _friend_gate(request, _friend_budget)
         if gate is not None:
             return gate
@@ -742,6 +811,8 @@ def create_app() -> FastAPI:
             memories=body.get("memories"), mode="camera" if body.get("camera") else "",
             settings=_friend_settings)
         out = {"ok": reply.ok, "status": reply.status, "text": reply.text, **reply.meta}
+        if reply.ok and _friend.music_offer(message, reply.text):
+            out["music_offer"] = _friend.music_offer(message, reply.text)
         if action:
             out["suggest"] = [{"type": "open", "app": "maps", "label": "Open Maps"}]
         return JSONResponse(out, status_code=_FRIEND_HTTP.get(reply.status, 503))
@@ -5088,6 +5159,42 @@ def create_app() -> FastAPI:
       .fr-tmic[aria-pressed="true"] { color: var(--fr-cyan); }
       .fr-tovoice { color: var(--fr-cyan); }
       .fr-send svg, .fr-tmic svg { width: 19px; height: 19px; }
+      /* Now playing (Friend music): compact, shown only while a track is loaded */
+      .fr-music { flex: 0 0 auto; margin: 4px 22px 2px; padding: 8px 10px 6px; border-radius: 18px; border: 1px solid var(--fr-line); background: var(--fr-surface); }
+      .fr-music[hidden] { display: none; }
+      .fr-mu-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .fr-mu-artw { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 11px; overflow: hidden; background: linear-gradient(135deg, var(--fr-accent-2), var(--fr-accent)); }
+      .fr-mu-art { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .fr-mu-art[hidden] { display: none; }
+      .fr-music[data-playing="1"] .fr-mu-artw { box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.45); }
+      .fr-mu-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+      .fr-mu-info b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fr-text); }
+      .fr-mu-info small { display: flex; column-gap: 8px; font-size: 12px; color: var(--fr-muted); min-width: 0; white-space: nowrap; }
+      .fr-mu-info small span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; min-width: 3em; }
+      .fr-mu-info a { color: var(--fr-cyan); text-decoration: none; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .fr-mu-info a[hidden] { display: none; }
+      .fr-mu-info a:hover { text-decoration: underline; }
+      .fr-mu-btns { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+      .fr-mu-b, .fr-mu-t { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fr-text); cursor: pointer; }
+      .fr-mu-b:hover, .fr-mu-t:hover { background: var(--fr-hover); }
+      .fr-mu-b svg, .fr-mu-t svg { width: 18px; height: 18px; }
+      .fr-mu-play { width: 40px; height: 40px; background: linear-gradient(145deg, var(--fr-accent-2), var(--fr-accent)); color: #fff; }
+      .fr-mu-play:hover { background: linear-gradient(145deg, var(--fr-accent-2), var(--fr-accent)); filter: brightness(1.1); }
+      .fr-mu-play .i-pause, .fr-mu-play[data-on="1"] .i-play { display: none; }
+      .fr-mu-play[data-on="1"] .i-pause { display: block; }
+      .fr-mu-more[aria-expanded="true"], .fr-mu-t[aria-pressed="true"] { color: var(--fr-cyan); background: var(--fr-hover); }
+      .fr-mu-prog { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--fr-muted); font-variant-numeric: tabular-nums; margin-top: 4px; }
+      .fr-mu-prog input, .fr-mu-vol input { flex: 1; min-width: 0; height: 4px; accent-color: var(--fr-accent); cursor: pointer; }
+      .fr-mu-x[hidden] { display: none; }
+      .fr-mu-tools { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+      .fr-mu-vol { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--fr-muted); min-width: 0; }
+      .fr-mu-vol svg { width: 17px; height: 17px; }
+      .fr-mu-stop { color: var(--fr-bad); }
+      .fr-mu-q { list-style: none; margin: 6px 0 2px; padding: 0; max-height: 132px; overflow-y: auto; }
+      .fr-mu-q button { width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 9px; background: transparent; color: var(--fr-muted); font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .fr-mu-q button:hover { background: var(--fr-hover); color: var(--fr-text); }
+      .fr-mu-q li.cur button { color: var(--fr-text); font-weight: 600; }
+      .friend-win.fr-music-on[data-mode="voice"] .fr-quick { display: none; }
       /* VOICE mode: orb, status, caption, dock; transcript only on request */
       .friend-win[data-mode="voice"] .fr-msgs, .friend-win[data-mode="voice"] .fr-bar { display: none; }
       .friend-win[data-mode="voice"]:not(.fr-hist) .fr-quick { display: none; }
@@ -5217,6 +5324,9 @@ def create_app() -> FastAPI:
         .friend-win .fr-msg { max-width: 88%; }
         .friend-win .fr-quick { padding: 4px 12px 6px; justify-content: flex-start; }
         .friend-win .fr-quick button { min-height: 40px; }
+        .friend-win .fr-music { margin: 2px 10px; }
+        .friend-win .fr-mu-b { width: 40px; height: 40px; }
+        .friend-win .fr-mu-play { width: 44px; height: 44px; }
         .cam-ws, .cam-ws.max { inset: 0; top: 0; left: 0; transform: none; width: 100vw; height: 100vh; height: var(--m-vvh, 100dvh); border-radius: 0; border: 0; }
         .cam-ws .cw-head { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
         .cw-pip { right: 12px; bottom: calc(var(--m-tab-h, 60px) + env(safe-area-inset-bottom) + 12px); width: 150px; }
@@ -5796,6 +5906,28 @@ def create_app() -> FastAPI:
             <span class="fr-empty-orb" aria-hidden="true"></span>
             <p><b>Hi! Main SARA hoon, aapki AI friend.</b> Baat karein, kahani sunein, shayari, jokes, games, ya trip plan karein.</p>
             <p class="fr-small">I'm an AI companion: I can chat and help, but I'm not a person.</p>
+          </div>
+        </div>
+        <div class="fr-music" id="frMusic" hidden role="region" aria-label="Now playing" data-playing="0">
+          <div class="fr-mu-row">
+            <span class="fr-mu-artw"><img class="fr-mu-art" id="frMuArt" alt="" width="52" height="52" referrerpolicy="no-referrer" decoding="async"></span>
+            <div class="fr-mu-info"><b id="frMuTitle">—</b><small><span id="frMuArtist"></span><a id="frMuSrc" target="_blank" rel="noopener noreferrer"></a></small></div>
+            <div class="fr-mu-btns">
+              <button type="button" class="fr-mu-b" id="frMuPrev" aria-label="Previous song" title="Previous"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+              <button type="button" class="fr-mu-b fr-mu-play" id="frMuPlay" aria-label="Play music" data-on="0"><svg class="i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="i-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+              <button type="button" class="fr-mu-b" id="frMuNext" aria-label="Next song" title="Next"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+              <button type="button" class="fr-mu-b fr-mu-more" id="frMuMore" aria-label="Queue and more controls" aria-expanded="false" aria-controls="frMuX" title="Queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h12M4 12h12M4 17h8M18 15v6M15 18h6"/></svg></button>
+            </div>
+          </div>
+          <div class="fr-mu-prog"><span id="frMuCur">0:00</span><input type="range" id="frMuSeek" min="0" max="1000" value="0" aria-label="Song position"><span id="frMuDur">0:00</span></div>
+          <div class="fr-mu-x" id="frMuX" hidden>
+            <div class="fr-mu-tools">
+              <label class="fr-mu-vol" title="Volume"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg><input type="range" id="frMuVol" min="5" max="100" value="80" aria-label="Music volume"></label>
+              <button type="button" class="fr-mu-t" id="frMuShuf" aria-pressed="false" aria-label="Shuffle" title="Shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+              <button type="button" class="fr-mu-t" id="frMuRep" aria-pressed="false" aria-label="Repeat" title="Repeat: off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+              <button type="button" class="fr-mu-t fr-mu-stop" id="frMuStop" aria-label="Stop music" title="Stop"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+            </div>
+            <ol class="fr-mu-q" id="frMuQ" aria-label="Up next"></ol>
           </div>
         </div>
         <div class="fr-quick" id="frQuick" role="group" aria-label="Quick options">
@@ -12243,7 +12375,7 @@ def create_app() -> FastAPI:
         const vizEl = $("frViz"), micText = $("frMicText"), modeBtn = $("frMoreBtn"), modeMenu = $("frModeMenu"), moreEl = $("frMore");
         const tw = toolWin("friendWin", "friendBtn", () => onOpen());
         const origClose = tw.close;
-        tw.close = () => { stopConversation(); origClose(); };
+        tw.close = () => { music.stop(); stopConversation(); origClose(); };
         // Audio ownership: Friend holds the mic and speaker while it's open, including
         // while it is parked behind the camera; any way of closing it hands them back.
         const isActive = () => !win.hidden || !!win.dataset.parked;
@@ -12255,7 +12387,7 @@ def create_app() -> FastAPI:
           // Back from behind the camera: replies that arrived meanwhile are at the bottom.
           if (!win.hidden) { claimAudio(); requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; }); return; }
           if (win.dataset.parked) { claimAudio(); return; }      // camera in front: Friend keeps the audio
-          stopConversation();                                    // 💖 toggle, ✕, Escape, back, tab switch
+          music.stop(); stopConversation();                      // 💖 toggle, ✕, Escape, back, tab switch
           win.classList.remove("fr-minimized", "fr-max", "fr-hist"); $("frMiniBar").hidden = true; closeModeMenu();
           if (window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
         }).observe(win, { attributes: true, attributeFilter: ["hidden"] });
@@ -12348,7 +12480,7 @@ def create_app() -> FastAPI:
           empty.hidden = true; typing(false);
           const el = bubble(m);
           // Voice mode: SARA's words appear once her voice has started (the bubble waits, dimmed).
-          if (role === "sara" && !extra?.err && mode === "voice" && extra?.voiced) { el.classList.add("fr-wait"); pendingEl = el; }
+          if (role === "sara" && !extra?.err && mode === "voice" && extra?.voiced && !extra?.live) { el.classList.add("fr-wait"); pendingEl = el; }
           msgs.append(el); msgs.scrollTop = msgs.scrollHeight;
           if (role === "sara" && !extra?.err) { lastReply = m.text; replayBtn.disabled = false; }
           // Voice mode: the latest reply's buttons (Open Maps, links…) sit under the caption.
@@ -12356,7 +12488,7 @@ def create_app() -> FastAPI:
           if (role === "sara" && m.actions && m.actions.length) { fillActions(acts, m.actions); acts.hidden = false; }
           else { acts.hidden = true; acts.textContent = ""; }
           if (role === "user") caption("user", m.text);
-          else if (extra?.err || mode === "text" || !extra?.voiced) caption("sara", m.text, true);
+          else if (!extra?.live && (extra?.err || mode === "text" || !extra?.voiced)) caption("sara", m.text, true);
           paintCount();
           return m;
         }
@@ -12420,6 +12552,7 @@ def create_app() -> FastAPI:
           capPaint("", "sara"); capBox.hidden = true;     // appears with the first spoken words
           capText.dir = scriptLang(cap.full) === "ur" ? "rtl" : "auto";
         }
+        function capAdd(piece) { cap.offs.push(cap.full ? cap.full.length + 1 : 0); cap.pieces.push(piece); cap.full = cap.pieces.join(" "); capText.dir = scriptLang(cap.full) === "ur" ? "rtl" : "auto"; }
         function capPiece(i) { cap.cur = i; }
         function capTo(n, i, rel) {
           const whole = i == null || !cap.pieces[i];
@@ -12539,6 +12672,7 @@ def create_app() -> FastAPI:
         // that a user gesture started, and the reply arrives later (iOS Safari, Android Chrome).
         function unlockVoice() {
           const a = audioEl();
+          try { music.unlock(); } catch (e) {}
           try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) { fctx = fctx || new AC(); if (fctx.state !== "running") fctx.resume().catch(() => {}); } } catch (e) {}
           if (unlocked) return;
           unlocked = true;
@@ -12582,36 +12716,51 @@ def create_app() -> FastAPI:
           push("sara", "🔇 " + why + ". Tap Replay to hear the answer" + (why.startsWith("The browser blocked") ? ", and check that this site may play sound." : ".") +
                " · Awaaz nahi chal paayi; Replay dabaiye.", { err: true });
         }
-        // Fetch one neural clip. Resolves a Blob or { fail: status }.
-        function fetchClip(text, token) {
-          const ctl = new AbortController(); voiceFetch = ctl;
-          const q = new URLSearchParams({ text, lang: ttsLang(text), gender: "female", style: "friend" });
-          return fetch("/tts?" + q, { signal: ctl.signal })
+        // Fetch one neural clip. Resolves a Blob or { fail: status }. Several may be in flight:
+        // the next sentence's clip is fetched while the current one plays.
+        const clipFetches = new Set();
+        const ttsUrl = (text, stream) => { const q = new URLSearchParams({ text, lang: ttsLang(text), gender: "female", style: "friend" }); if (stream) q.set("stream", "1"); return "/tts?" + q; };
+        function fetchClip(text) {
+          const ctl = new AbortController(); clipFetches.add(ctl);
+          return fetch(ttsUrl(text), { signal: ctl.signal })
             .then(async (r) => { diag.tts_status = r.status; if (!r.ok) return { fail: String(r.status) }; const b = await r.blob();
-                                 diag.bytes = b.size; return b.size > 200 ? b : { fail: "empty" }; })
+                                 diag.bytes += b.size; return b.size > 200 ? b : { fail: "empty" }; })
             .catch((e) => ({ fail: e && e.name === "AbortError" ? "stopped" : "network" }))
-            .finally(() => { if (voiceFetch === ctl) voiceFetch = null; });
+            .finally(() => { clipFetches.delete(ctl); });
         }
-        // Play one clip. Resolves "ok" | "stopped" | "blocked" | "failed".
-        function playClip(blob, segIdx, token) {
+        // The first clip plays progressively (sound at Edge's first chunk, ~0.8 s) where the browser
+        // handles a streamed MP3 reliably; Safari / iOS keep the fully fetched clip.
+        const appleWebKit = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+          || (/safari/i.test(navigator.userAgent) && !/chrome|chromium|crios|fxios|edg|android/i.test(navigator.userAgent));
+        const canStreamClip = !appleWebKit;
+        // Play one clip (a Blob, or a /tts URL that streams). Resolves "ok" | "stopped" | "blocked" | "failed".
+        function playClip(src, segIdx, token, onStart) {
           return new Promise((resolve) => {
             let a = audioEl();
             if (routed === a && fctx && fctx.state !== "running") { try { fctx.resume(); } catch (e) {} }
             if (routed === a && fctx && fctx.state !== "running") { a = new Audio(); }   // never play into a stopped context
             else route(a);
-            const url = URL.createObjectURL(blob);
+            const isUrl = typeof src === "string", url = isUrl ? src : URL.createObjectURL(src);
             let done = false, started = false;
             const end = (r) => {
               if (done) return; done = true; clearTimeout(noStart);
               a.onended = a.onerror = a.onpause = a.ontimeupdate = a.onplaying = null;
-              try { URL.revokeObjectURL(url); } catch (e) {}
+              if (!isUrl) { try { URL.revokeObjectURL(url); } catch (e) {} }
+              else if (started) streamStats();
               resolve(r);
             };
-            const noStart = setTimeout(() => { if (!started) { try { a.pause(); } catch (e) {} end(token === speakToken ? "failed" : "stopped"); } }, 6000);
+            let counted = 0;
+            const streamStats = () => {            // streamed clip: real status and size from Resource Timing
+              try { const t = performance.getEntriesByName(new URL(url, location.href).href).pop(); if (!t) return;
+                    if (t.responseStatus) diag.tts_status = t.responseStatus;
+                    const n = t.encodedBodySize || t.transferSize || 0; if (n > counted) { diag.bytes += n - counted; counted = n; } } catch (e) {}
+            };
+            const noStart = setTimeout(() => { if (!started) { try { a.pause(); } catch (e) {} end(token === speakToken ? "failed" : "stopped"); } }, isUrl ? 8000 : 6000);
             a.onplaying = () => {
               if (token !== speakToken) return end("stopped");
-              started = true; diag.playing = true; diag.engine = "neural";
+              started = true; diag.playing = true; diag.engine = "neural"; if (isUrl) { if (!diag.tts_status) diag.tts_status = 200; streamStats(); }
               window.__frSpoke = (window.__frSpoke || 0) + 1;
+              if (onStart) onStart();
               capPiece(segIdx); capNeural(); setState("speaking");          // speaking only once sound really plays
             };
             a.ontimeupdate = () => { diag.seconds = +a.currentTime.toFixed(2); if (a.duration > 0 && isFinite(a.duration)) capFrac(a.currentTime / a.duration); };
@@ -12624,7 +12773,7 @@ def create_app() -> FastAPI:
           });
         }
         // Browser-speech fallback for one piece. Resolves "ok" | "stopped" | "failed".
-        function sayBrowser(piece, v, token) {
+        function sayBrowser(piece, v, token, onStart) {
           return new Promise((resolve) => {
             let started = false, done = false;
             const finish = (r) => { if (done) return; done = true; clearTimeout(noStart); clearTimeout(maxT); capStop(); window.__frUtter = null; resolve(r); };
@@ -12633,7 +12782,7 @@ def create_app() -> FastAPI:
             if (v) { try { u.voice = v; } catch (e) {} u.lang = v.lang; }
             else if (scriptLang(piece) === "hi") u.lang = "hi-IN";
             u.rate = 0.95 * (parseFloat(store("saraFriendRate") || "1") || 1);   // calm, not rushed
-            u.onstart = () => { if (token !== speakToken) return; started = true; diag.engine = "browser"; diag.playing = true; window.__frSpoke = (window.__frSpoke || 0) + 1; setState("speaking"); capRun(u.rate); };
+            u.onstart = () => { if (token !== speakToken) return; started = true; diag.engine = "browser"; diag.playing = true; window.__frSpoke = (window.__frSpoke || 0) + 1; if (onStart) onStart(); setState("speaking"); capRun(u.rate); };
             u.onboundary = (e) => { if (e && e.name !== "sentence") capTo((e.charIndex || 0) + (e.charLength || 0), null, true); };
             u.onend = () => finish(token === speakToken ? "ok" : "stopped");
             u.onerror = (e) => {
@@ -12646,62 +12795,372 @@ def create_app() -> FastAPI:
             try { if (synth.speaking || synth.pending) synth.cancel(); if (synth.paused) synth.resume(); synth.speak(u); } catch (e) { finish("failed"); }
           });
         }
-        async function speak(text, userTap) {
+        // Text as it streams in -> speakable segments: the first as soon as one sentence (>= 24 chars) is
+        // complete, so the voice starts early; later ones in ~120+ char groups (fewer, more natural clips).
+        function segmenter(onSeg) {
+          let buf = "", n = 0;
+          function cut(final) {
+            for (;;) {
+              const min = n === 0 ? 24 : 120, re = /[.!?।۔؟]+["')\\]]*(?=\\s)|\\n/g;
+              let e = -1, last = -1, m;
+              while ((m = re.exec(buf))) { const p = m.index + m[0].length; last = p; if (p >= min) { e = p; break; } }
+              if (e < 0 && buf.length > 320 && last > 0) e = last;
+              if (e < 0 && final && buf.trim()) e = buf.length;
+              if (e < 0) return;
+              const s = buf.slice(0, e).trim(); buf = buf.slice(e);
+              if (plain(s)) { n++; onSeg(s); }
+            }
+          }
+          return { feed(t) { buf += t; cut(false); }, end() { cut(true); } };
+        }
+        // Latency: time from the user's final words (or Send) to SARA's first audible sound.
+        let turnT0 = 0;
+        const latency = window.__frLatency = window.__frLatency || [];
+        // A speaking turn. Segments are added while the reply is still streaming; each clip is fetched
+        // as soon as its segment exists and played strictly in order. If the neural voice fails, the
+        // browser's own voice carries on from that point. end() resolves true when everything was heard.
+        function voiceSession(userTap) {
           const token = ++speakToken;
-          if (spkMute.getAttribute("aria-pressed") === "true" || !text || (mode === "text" && !userTap)) { revealAll(text); return false; }
-          if (!window.saraAudio.owns("friend")) { revealAll(text); return false; }     // closed meanwhile: stay quiet
+          const segs = [], clips = [];
+          let ended = false, wake = null, started = false;
+          const ping = () => { if (wake) { const w = wake; wake = null; w(); } };
+          if (spkMute.getAttribute("aria-pressed") === "true" || (mode === "text" && !userTap) || !window.saraAudio.owns("friend")) {
+            return { token, off: true, get started() { return false; }, add: (t) => { segs.push(t); },
+                     end: () => { ended = true; revealAll(segs.join(" ")); return Promise.resolve(false); } };
+          }
           if (userTap) unlockVoice();
           stopListening(true);                                     // never listen while speaking
           clearTimeout(rearmT);
           if (synth && (synth.speaking || synth.pending)) synth.cancel();
           if (voiceAudio && !voiceAudio.paused) { try { voiceAudio.pause(); } catch (e) {} }
-          Object.assign(diag, { engine: "", tts_status: 0, bytes: 0, playing: false, seconds: 0, peak: 0, error: "" });
-          const clean = plain(text).slice(0, 2800);
-          const sentences = chunks(clean, 220);
-          if (!sentences.length) { revealAll(text); return false; }
-          // Two clips: the first sentence (so the voice starts quickly), then the rest (fetched meanwhile).
-          const segs = sentences.length > 1 ? [sentences[0], sentences.slice(1).join(" ")] : sentences;
-          capBegin(segs);
-          setState("thinking"); hintEl.textContent = "Getting SARA's voice ready…";
-          const clips = segs.map((s) => fetchClip(s, token));
-          let outcome = "ok", failedAt = -1;
-          for (let i = 0; i < segs.length; i++) {
-            if (token !== speakToken || !window.saraAudio.owns("friend")) { outcome = "stopped"; break; }
-            const blob = await clips[i];
-            if (token !== speakToken) { outcome = "stopped"; break; }
-            if (!(blob instanceof Blob)) { outcome = "tts"; diag.error = "tts:" + blob.fail; failedAt = i; break; }
-            const r = await playClip(blob, i, token);
-            if (r === "ok") { capTo(Infinity, i); if (i < segs.length - 1) await new Promise(res => setTimeout(res, 180)); continue; }   // natural pause between parts
-            outcome = r; failedAt = i; break;
-          }
-          // Neural voice failed (server down / rate-limited / didn't start): browser speech for what's left.
-          const fbVoice = (outcome === "tts" || outcome === "failed") ? voiceFor(text) : null;
-          // Urdu script with no Urdu voice on the device: a different-language voice would read it wrongly.
-          const fbOk = !(scriptLang(text) === "ur" && !fbVoice);
-          if ((outcome === "tts" || outcome === "failed") && fbOk && synth && token === speakToken && window.saraAudio.owns("friend")) {
-            const v = fbVoice;
-            const rest = chunks(segs.slice(failedAt).join(" "), 220);
-            window.__frFallback = (window.__frFallback || 0) + 1;
-            let r = "ok";
-            for (const piece of rest) { r = await sayBrowser(piece, v, token); if (r !== "ok") break; }
-            if (r === "ok") outcome = "ok"; else if (r === "stopped") outcome = "stopped"; else outcome = outcome === "tts" ? "tts+browser" : "silent";
-          }
-          revealAll(text);
-          if (token !== speakToken) return false;                  // interrupted: whoever stopped us set the state
-          setState("idle");
-          if (outcome === "blocked") voiceError("blocked");
-          else if (outcome === "tts+browser" || outcome === "tts") voiceError("tts", (diag.error || "").split(":")[1]);
-          else if (outcome === "silent" || outcome === "failed") voiceError(diag.engine ? "silent" : "browser");
-          return outcome === "ok";
+          Object.assign(diag, { engine: "", tts_status: 0, bytes: 0, playing: false, seconds: 0, peak: 0, error: "", first_audio_ms: 0 });
+          capBegin([]);
+          if (state !== "speaking") { setState("thinking"); hintEl.textContent = "Getting SARA's voice ready…"; }
+          music.duck(true);                                        // user's music drops under SARA's voice
+          const markStart = () => {
+            if (started) return; started = true;
+            if (turnT0) { diag.first_audio_ms = Math.round(performance.now() - turnT0); latency.push(diag.first_audio_ms); turnT0 = 0; }
+          };
+          const done = (async () => {
+            let outcome = "ok", engine = "neural", i = 0, neuralFail = "";
+            const fb = () => voiceFor(segs.join(" "));
+            for (;;) {
+              if (token !== speakToken || !window.saraAudio.owns("friend")) { outcome = "stopped"; break; }
+              if (i >= segs.length) { if (ended) break; await new Promise((r) => { wake = r; }); continue; }
+              const seg = segs[i];
+              if (engine === "neural") {
+                let src = await clips[i], r;
+                if (token !== speakToken) { outcome = "stopped"; break; }
+                r = (src instanceof Blob || typeof src === "string") ? await playClip(src, i, token, markStart) : "tts";
+                if (r === "failed" && typeof src === "string" && token === speakToken) {   // the streamed clip didn't start: fetch it whole once
+                  src = await fetchClip(seg); r = src instanceof Blob ? await playClip(src, i, token, markStart) : "tts";
+                }
+                if (r === "ok") { capTo(Infinity, i); i++; if (i < segs.length) await new Promise((res) => setTimeout(res, 110)); continue; }   // a natural breath between sentences
+                if (r === "stopped" || r === "blocked") { outcome = r; break; }
+                neuralFail = r; if (src && src.fail) diag.error = "tts:" + src.fail;
+                // Urdu script with no Urdu voice on the device: a different-language voice would read it wrongly.
+                if (!synth || (scriptLang(seg) === "ur" && !fb())) { outcome = r; break; }
+                engine = "browser"; window.__frFallback = (window.__frFallback || 0) + 1;
+              }
+              // Browser voice: everything that has arrived, in as few utterances as possible.
+              const upto = segs.length;
+              let r = "ok";
+              for (const piece of chunks(segs.slice(i, upto).join(" "), 220)) { r = await sayBrowser(piece, fb(), token, markStart); if (r !== "ok") break; }
+              if (r === "stopped") { outcome = "stopped"; break; }
+              if (r !== "ok") { outcome = neuralFail === "tts" ? "tts+browser" : "silent"; break; }
+              capTo(Infinity, upto - 1); i = upto;
+            }
+            if (token === speakToken) music.duck(false);
+            revealAll(segs.join(" "));
+            if (token !== speakToken) return false;                  // interrupted: whoever stopped us set the state
+            setState("idle");
+            if (outcome === "blocked") voiceError("blocked");
+            else if (outcome === "tts+browser" || outcome === "tts") voiceError("tts", (diag.error || "").split(":")[1]);
+            else if (outcome === "silent" || outcome === "failed") voiceError(diag.engine ? "silent" : "browser");
+            return outcome === "ok";
+          })();
+          return {
+            token, off: false, get started() { return started; },
+            add(text) {
+              const t = plain(text); if (!t || ended) return;
+              const i = segs.length; segs.push(t); capAdd(t);
+              clips.push(i === 0 && canStreamClip ? Promise.resolve(ttsUrl(t, true)) : fetchClip(t));
+              ping();
+            },
+            end() { ended = true; ping(); return done; },
+          };
+        }
+        // Speak a complete text (replies to tools / memory, Replay, voice test).
+        function speak(text, userTap) {
+          const s = voiceSession(userTap);
+          const g = segmenter((seg) => s.add(seg));
+          g.feed(String(text || "").slice(0, 2800)); g.end();
+          return s.end();
         }
         function stopSpeaking() {
           speakToken++;
           if (synth) { try { synth.cancel(); } catch (e) {} }
-          if (voiceFetch) { try { voiceFetch.abort(); } catch (e) {} voiceFetch = null; }
+          clipFetches.forEach((c) => { try { c.abort(); } catch (e) {} }); clipFetches.clear();
           if (voiceAudio) { try { voiceAudio.pause(); voiceAudio.removeAttribute("src"); } catch (e) {} }
-          capStop();
+          capStop(); music.duck(false);
           if (state === "speaking" || (state === "thinking" && hintEl.textContent.startsWith("Getting SARA"))) setState("idle");
         }
+
+        // ---- SARA Friend music ------------------------------------------------------
+        // Authorized, keyless sources only (server: /friend/music/search): Apple Music's official
+        // 30-second previews and Audius full tracks uploaded by the artists. One <audio> element of
+        // its own, separate from SARA's voice. Playback is claimed only after the element reports
+        // "playing". While the mic listens the music pauses (so lyrics are never heard as commands);
+        // while SARA speaks it drops to a low volume (iOS ignores element volume: it pauses instead).
+        // A user's own pause / stop is never undone automatically.
+        const music = (() => {
+          const el = new Audio(); el.preload = "auto"; window.__frMusicEl = el;
+          const card = $("frMusic"), artEl = $("frMuArt"), titleEl = $("frMuTitle"), artistEl = $("frMuArtist"), srcEl = $("frMuSrc");
+          const playBtn = $("frMuPlay"), seek = $("frMuSeek"), curEl = $("frMuCur"), durEl = $("frMuDur"), qEl = $("frMuQ");
+          const volEl = $("frMuVol"), shufBtn = $("frMuShuf"), repBtn = $("frMuRep"), moreBtn = $("frMuMore"), xEl = $("frMuX");
+          const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+          const diagM = window.__frMusicDiag = { started: 0, failed: 0, last: "", source: "", kind: "" };
+          let queue = [], idx = -1, cur = null, vol = Math.min(1, Math.max(0.05, +(store("saraFriendMusicVol") || "0.8") || 0.8));
+          let userPaused = false, ducked = false, shuffle = false, repeat = "off", lastReq = { query: "", mood: "" };
+          let offer = "", previewNoted = false, unlockedM = false, seeking = false, gen = 0;
+          const holds = new Set(); let heldPlaying = false;
+          const prefs = sget(sessionStorage, "saraFriendMusicPrefs", { moods: [], artists: [] });
+          const disliked = new Set();
+          const playing = () => !!cur && !el.paused && !el.ended;
+          const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+          function applyVol() { try { el.volume = Math.max(0, Math.min(1, ducked && !ios ? vol * 0.18 : vol)); } catch (e) {} }
+          applyVol();
+          function unlock() {                     // inside a tap: lets later voice commands start music on phones
+            if (unlockedM || cur) return; unlockedM = true;
+            try { el.src = silentUrl; el.muted = true; const p = el.play(); if (p && p.then) p.then(() => { el.pause(); el.muted = false; }).catch(() => { el.muted = false; }); } catch (e) {}
+          }
+          function stopOthers() {                 // one music source at a time
+            try { if (window.radioBox && window.radioPlaying) window.radioBox.stop(); } catch (e) {}
+            try { if (window.quranBox && window.quranBox.playing) window.quranBox.stop(); } catch (e) {}
+            try { if (typeof mediaPlayer !== "undefined" && mediaPlayer.playing) mediaPlayer.stop(); } catch (e) {}
+          }
+          function hold(reason) {
+            if (!cur) return;
+            if (!holds.size) heldPlaying = playing();
+            holds.add(reason);
+            if (heldPlaying && !el.paused) { try { el.pause(); } catch (e) {} }
+          }
+          function release(reason) {
+            if (!holds.delete(reason) || holds.size) return;
+            const resume = heldPlaying && cur && !userPaused; heldPlaying = false;
+            if (resume) { const p = el.play(); if (p && p.catch) p.catch(() => {}); }
+          }
+          function clearHolds() { holds.clear(); heldPlaying = false; }
+          function duck(on) {
+            on = !!on; if (on === ducked) return; ducked = on;
+            if (ios) { if (on) hold("voice"); else release("voice"); } else applyVol();
+          }
+          function savePrefs() { sset(sessionStorage, "saraFriendMusicPrefs", prefs); }
+          async function search(req) {
+            const q = new URLSearchParams({ q: req.query || "", mood: req.mood || "", limit: "15" });
+            try { const r = await fetch("/friend/music/search?" + q); const j = await r.json(); return j && j.ok && Array.isArray(j.tracks) ? j.tracks : []; }
+            catch (e) { return []; }
+          }
+          // Resolves true once sound is really playing.
+          function startTrack(t, my) {
+            return new Promise((resolve) => {
+              let done = false;
+              const fin = (v) => { if (done) return; done = true; clearTimeout(timer); el.removeEventListener("playing", ok); el.removeEventListener("error", bad); resolve(v && my === gen); };
+              const ok = () => fin(true), bad = () => { diagM.last = "media_error"; fin(false); };
+              const timer = setTimeout(() => { diagM.last = "timeout"; fin(false); }, 10000);
+              el.addEventListener("playing", ok); el.addEventListener("error", bad);
+              cur = t; el.muted = false; applyVol(); paint();
+              el.src = t.url;
+              const p = el.play();
+              if (p && p.catch) p.catch((e) => { diagM.last = (e && e.name) || "play"; fin(false); });
+            });
+          }
+          async function playIndex(i) {
+            const my = ++gen;
+            clearHolds(); userPaused = false; stopOthers();
+            for (let tries = 0; i >= 0 && i < queue.length && tries < 4; tries++, i++) {
+              if (disliked.has(queue[i].id)) { tries--; continue; }
+              idx = i;
+              const ok = await startTrack(queue[i], my);
+              if (my !== gen) return null;
+              if (ok) { diagM.started++; diagM.source = cur.source; diagM.kind = cur.kind; paint(); return cur; }
+              diagM.failed++;
+              if (diagM.last === "NotAllowedError") { paint(); return { blocked: true }; }
+            }
+            if (!playing()) { cur = null; try { el.removeAttribute("src"); el.load(); } catch (e) {} }
+            paint(); return null;
+          }
+          async function play(req) {
+            lastReq = { query: String(req.query || ""), mood: String(req.mood || "") };
+            // "Koi accha sa gana": what they liked earlier in this conversation.
+            if (!lastReq.query && !lastReq.mood) { if (prefs.artists[0]) lastReq.query = prefs.artists[0]; else if (prefs.moods[0]) lastReq.mood = prefs.moods[0]; }
+            if (lastReq.query && !prefs.artists.includes(lastReq.query)) prefs.artists.unshift(lastReq.query);
+            if (lastReq.mood && !prefs.moods.includes(lastReq.mood)) prefs.moods.unshift(lastReq.mood);
+            prefs.artists = prefs.artists.slice(0, 5); prefs.moods = prefs.moods.slice(0, 5); savePrefs();
+            const tracks = await search(lastReq);
+            if (!tracks.length) return null;
+            queue = tracks; idx = -1;
+            if (shuffle) shuffleFrom(1);
+            return playIndex(0);
+          }
+          function shuffleFrom(k) { for (let i = queue.length - 1; i > k; i--) { const j = k + Math.floor(Math.random() * (i - k + 1)); [queue[i], queue[j]] = [queue[j], queue[i]]; } }
+          async function next() {
+            if (idx + 1 < queue.length) return playIndex(idx + 1);
+            const seen = new Set(queue.map((t) => t.id));
+            const more = (await search(lastReq)).filter((t) => !seen.has(t.id));
+            if (more.length) { queue = queue.concat(more); return playIndex(idx + 1); }
+            if (repeat === "all" && queue.length) return playIndex(0);
+            return null;
+          }
+          function prev() {
+            if (cur && el.currentTime > 5) { el.currentTime = 0; clearHolds(); userPaused = false; const p = el.play(); if (p && p.catch) p.catch(() => {}); return Promise.resolve(cur); }
+            return playIndex(Math.max(0, idx - 1));
+          }
+          function pause() { userPaused = true; clearHolds(); try { el.pause(); } catch (e) {} paint(); }
+          function resume() {
+            if (!cur) return play(lastReq);
+            userPaused = false; clearHolds(); stopOthers();
+            return new Promise((resolve) => {
+              if (playing()) return resolve(cur);
+              let done = false; const fin = (v) => { if (done) return; done = true; clearTimeout(t); el.removeEventListener("playing", ok); resolve(v); };
+              const ok = () => fin(cur); const t = setTimeout(() => fin(null), 6000);
+              el.addEventListener("playing", ok);
+              const p = el.play(); if (p && p.catch) p.catch((e) => { diagM.last = (e && e.name) || "play"; fin(diagM.last === "NotAllowedError" ? { blocked: true } : null); });
+            });
+          }
+          function stop() {
+            gen++; clearHolds(); userPaused = false; cur = null; queue = []; idx = -1;
+            try { el.pause(); el.removeAttribute("src"); el.load(); } catch (e) {}
+            paint();
+          }
+          function setVolume(v) { vol = Math.min(1, Math.max(0.05, v)); store("saraFriendMusicVol", String(vol)); applyVol(); paint(); }
+          el.addEventListener("ended", () => {
+            if (!cur) return;
+            if (repeat === "one") { el.currentTime = 0; const p = el.play(); if (p && p.catch) p.catch(() => {}); return; }
+            next().then((t) => { if (!t) paint(); });
+          });
+          el.addEventListener("play", paint); el.addEventListener("pause", paint);
+          el.addEventListener("timeupdate", () => {
+            if (!cur || seeking) return;
+            const d = isFinite(el.duration) && el.duration > 0 ? el.duration : (cur.duration || 0);
+            seek.value = d ? String(Math.round((el.currentTime / d) * 1000)) : "0";
+            curEl.textContent = fmt(el.currentTime); durEl.textContent = fmt(d);
+          });
+          // ---- now-playing card
+          const shortArtist = (a) => String(a || "").split(/,|&| and /)[0].trim();
+          function paint() {
+            const on = !!cur;
+            card.hidden = !on; win.classList.toggle("fr-music-on", on);
+            if (!on) { xEl.hidden = true; moreBtn.setAttribute("aria-expanded", "false"); return; }
+            titleEl.textContent = cur.title; titleEl.title = cur.title + (cur.album ? " · " + cur.album : "");
+            artistEl.textContent = cur.artist;
+            if (artEl.dataset.src !== cur.artwork) { artEl.dataset.src = cur.artwork || ""; artEl.hidden = !cur.artwork; if (cur.artwork) artEl.src = cur.artwork; }
+            srcEl.textContent = cur.kind === "preview" ? cur.source + " · 30s preview ↗" : cur.source + " · full track ↗";
+            srcEl.href = cur.link || "#"; srcEl.hidden = !cur.link;
+            const isPlaying = playing();
+            playBtn.setAttribute("aria-label", isPlaying ? "Pause music" : "Play music"); playBtn.dataset.on = isPlaying ? "1" : "0";
+            card.dataset.playing = isPlaying ? "1" : "0";
+            shufBtn.setAttribute("aria-pressed", String(shuffle)); repBtn.setAttribute("aria-pressed", String(repeat !== "off"));
+            repBtn.title = repeat === "one" ? "Repeat: this song" : repeat === "all" ? "Repeat: whole queue" : "Repeat: off";
+            volEl.value = String(Math.round(vol * 100)); volEl.disabled = ios; volEl.title = ios ? "Use the phone's volume buttons" : "Volume";
+            qEl.textContent = "";
+            queue.forEach((t, i) => {
+              const li = document.createElement("li"); const b = document.createElement("button"); b.type = "button";
+              b.textContent = t.title + " · " + shortArtist(t.artist); if (i === idx) { b.setAttribute("aria-current", "true"); li.className = "cur"; }
+              b.addEventListener("click", () => { unlock(); playIndex(i); }); li.append(b); qEl.append(li);
+            });
+            if ("mediaSession" in navigator) {
+              try {
+                navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: cur.artist, album: cur.album || "SARA Friend",
+                  artwork: cur.artwork ? [{ src: cur.artwork, sizes: "300x300" }] : [] });
+              } catch (e) {}
+            }
+          }
+          if ("mediaSession" in navigator) {
+            const h = { play: () => resume(), pause: () => pause(), nexttrack: () => next(), previoustrack: () => prev(), stop: () => stop() };
+            Object.entries(h).forEach(([k, fn]) => { try { navigator.mediaSession.setActionHandler(k, fn); } catch (e) {} });
+          }
+          playBtn.addEventListener("click", () => { unlock(); if (playing()) pause(); else resume(); });
+          $("frMuNext").addEventListener("click", () => next());
+          $("frMuPrev").addEventListener("click", () => prev());
+          $("frMuStop").addEventListener("click", () => stop());
+          moreBtn.addEventListener("click", () => { const open = xEl.hidden; xEl.hidden = !open; moreBtn.setAttribute("aria-expanded", String(open)); });
+          shufBtn.addEventListener("click", () => { shuffle = !shuffle; if (shuffle) shuffleFrom(idx + 1); paint(); });
+          repBtn.addEventListener("click", () => { repeat = repeat === "off" ? "one" : repeat === "one" ? "all" : "off"; paint(); });
+          volEl.addEventListener("input", () => setVolume(+volEl.value / 100));
+          seek.addEventListener("input", () => { seeking = true; });
+          seek.addEventListener("change", () => {
+            seeking = false; const d = isFinite(el.duration) ? el.duration : 0;
+            if (d) el.currentTime = (+seek.value / 1000) * d;
+          });
+          artEl.addEventListener("error", () => { artEl.hidden = true; });
+          // ---- voice commands (deterministic, from /friend/chat): reply text is spoken only after the fact
+          async function command(a, L) {
+            const T = (hi, en, ur) => (L === "ur" ? (ur || hi) : L === "hi" ? hi : en);
+            const blocked = () => T("Browser ne gaana shuru karne se roka. Neeche play button dabaiye.", "Your browser blocked the music from starting. Tap the play button below.", "براؤزر نے گانا روک دیا۔ نیچے پلے کا بٹن دبائیں۔");
+            const nothing = () => T("Abhi koi gaana nahi chal raha.", "Nothing is playing right now.", "ابھی کوئی گانا نہیں چل رہا۔");
+            const intro = (t, lead) => {
+              let s = L === "ur" ? `${lead || "لیجیے،"} ${shortArtist(t.artist)} کا ${t.title}۔`
+                : L === "hi" ? `${lead || "Lijiye,"} ${shortArtist(t.artist)} ka "${t.title}".` : `${lead || "Here's"} "${t.title}" by ${shortArtist(t.artist)}.`;
+              if (t.kind === "preview" && !previewNoted) {
+                previewNoted = true;
+                s += " " + T("Yeh Apple Music ka 30 second ka official preview hai; poora gaana link par hai.",
+                             "It's Apple Music's 30-second official preview; the full song is on the link.",
+                             "یہ ایپل میوزک کا تیس سیکنڈ کا پریویو ہے، پورا گانا لنک پر ہے۔");
+              }
+              return s;
+            };
+            const failMsg = () => T("Yeh gaana abhi chal nahi paaya. Koi aur try karein?", "That track wouldn't play right now. Shall I try another?", "یہ گانا ابھی نہیں چل سکا۔");
+            switch (a.op) {
+              case "play": {
+                offer = "";
+                setState("thinking"); typing(true);
+                const t = await play({ query: a.query, mood: a.mood });
+                typing(false);
+                if (t && t.blocked) return blocked();
+                if (!t) return a.query ? T(`"${a.query}" ka koi chalne wala gaana nahi mila. Koi aur naam bataiye?`, `I couldn't find a playable track for "${a.query}". Want to try another name?`, `"${a.query}" کا کوئی گانا نہیں ملا۔ کوئی اور نام بتائیں؟`)
+                  : T("Abhi music source se jud nahi pa rahi. Thodi der baad try karein.", "I can't reach the music source right now. Please try again shortly.", "ابھی میوزک سے رابطہ نہیں ہو پا رہا۔ تھوڑی دیر بعد کوشش کریں۔");
+                return intro(t, a.accepted ? T("Accha, chalo sunte hain.", "Okay, let's listen:", "اچھا، چلیں سنتے ہیں۔") + (L === "en" ? "" : "") : "");
+              }
+              case "pause": if (!cur) return nothing(); pause(); return T("Theek hai, gaana rok diya.", "Paused.", "ٹھیک ہے، گانا روک دیا۔");
+              case "resume": {
+                const t = await resume();
+                if (t && t.blocked) return blocked();
+                if (!t) return cur ? failMsg() : T("Kaunsa gaana chalaun? Koi naam ya mood bataiye.", "What should I play? Tell me a song, artist or mood.", "کون سا گانا چلاؤں؟");
+                return T("Lijiye, wapas chalu.", "And we're back.", "لیجیے، دوبارہ چل رہا ہے۔");
+              }
+              case "stop": if (!cur) return nothing(); stop(); return T("Gaana band kar diya.", "Music stopped.", "گانا بند کر دیا۔");
+              case "next": {
+                if (!cur && !queue.length) return play({}).then((t) => (t && !t.blocked ? intro(t) : t ? blocked() : failMsg()));
+                if (a.dislike && cur) disliked.add(cur.id);
+                const t = await next();
+                if (t && t.blocked) return blocked();
+                return t ? intro(t, a.dislike ? T("Koi baat nahi, yeh suniye:", "No problem, try this one:", "کوئی بات نہیں، یہ سنیے:") : "") : T("Queue khatam ho gayi.", "That's the end of the queue.", "فہرست ختم ہو گئی۔");
+              }
+              case "prev": { if (!cur) return nothing(); const t = await prev(); return t && !t.blocked ? intro(t) : failMsg(); }
+              case "volume": {
+                if (!cur) return nothing();
+                if (ios) return T("iPhone par volume phone ke buttons se badaliye.", "On iPhone, please use the phone's volume buttons.", "آئی فون پر فون کے بٹن سے آواز بدلیں۔");
+                setVolume(vol + (a.dir === "up" ? 1 : -1) * (a.step || 0.2));
+                return T(`Volume ${Math.round(vol * 100)} percent kar diya.`, `Volume set to ${Math.round(vol * 100)} percent.`, `آواز ${Math.round(vol * 100)} فیصد کر دی۔`);
+              }
+              case "shuffle": shuffle = !!a.on; if (shuffle) shuffleFrom(idx + 1); paint(); return a.on ? T("Shuffle on.", "Shuffle is on.", "شفل آن۔") : T("Shuffle off.", "Shuffle is off.", "شفل آف۔");
+              case "repeat": repeat = a.on ? "one" : "off"; paint(); return a.on ? T("Yeh gaana repeat par hai.", "This song is on repeat.", "یہ گانا ریپیٹ پر ہے۔") : T("Repeat band.", "Repeat is off.", "ریپیٹ بند۔");
+              case "info": return cur ? T(`Yeh ${shortArtist(cur.artist)} ka "${cur.title}" hai.`, `This is "${cur.title}" by ${shortArtist(cur.artist)}.`, `یہ ${shortArtist(cur.artist)} کا ${cur.title} ہے۔`) : nothing();
+            }
+            return "";
+          }
+          return {
+            command, stop, duck, unlock,
+            holdMic: () => hold("mic"), releaseMic: () => release("mic"),
+            setOffer: (m) => { offer = m || ""; },
+            context: () => ({ active: !!cur, playing: playing(), offer }),
+            get playing() { return playing() || (holds.has("mic") && heldPlaying && !userPaused); },
+            get current() { return cur; }, get queue() { return queue.slice(); },
+            get volume() { return vol; }, get ducked() { return ducked; }, get userPaused() { return userPaused; },
+          };
+        })();
+        window.__frMusic = music;
 
         // ---- speech input (one utterance per turn; hands-free re-arms after SARA finishes)
         const recLang = () => (lang === "hi" ? "hi-IN" : lang === "ur" ? "ur-PK" : lang === "en" ? "en-IN"
@@ -12722,10 +13181,21 @@ def create_app() -> FastAPI:
           pauseMainMic();
           if (!window.saraAudio.owns("friend")) return false;
           stopSpeaking();
-          let said = "", gotFinal = false;
-          try { rec = new SR(); } catch (e) { return false; }
+          music.holdMic();                         // the mic must never hear the music as a command
+          let said = "", gotFinal = false, handled = false, stableT = null;
+          let r0; try { r0 = rec = new SR(); } catch (e) { music.releaseMic(); return false; }
+          // Act on the final words at once (no waiting for the recognizer to wind down); a second
+          // final / onend for the same utterance is ignored, so one utterance is one reply.
+          const finish = (text) => {
+            if (handled) return; handled = true; clearTimeout(stableT);
+            turnT0 = performance.now();
+            try { r0.abort(); } catch (e) {}
+            if (state === "listening") setState("idle");
+            silent = 0; armIdle(); send(text, { voice: true });
+          };
           rec.lang = recLang(); rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
           rec.onresult = (e) => {
+            if (handled) return;
             let interim = "";
             for (let i = e.resultIndex; i < e.results.length; i++) {
               const r = e.results[i];
@@ -12733,6 +13203,11 @@ def create_app() -> FastAPI:
             }
             input.placeholder = interim || said || "…";
             caption("user", (said + " " + interim).trim() || "…");
+            if (gotFinal && said.trim() && !interim.trim()) { finish(said.trim()); return; }
+            // Some phones are slow to finalise: words unchanged for 1.4 s count as final.
+            clearTimeout(stableT);
+            const cand = (said + " " + interim).trim();
+            if (cand.split(/\\s+/).length >= 2) stableT = setTimeout(() => { if (!handled && rec === r0) finish(cand); }, 1400);
           };
           rec.onerror = (e) => {
             if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -12746,15 +13221,19 @@ def create_app() -> FastAPI:
             }
           };
           rec.onend = () => {
-            recBusy = false; rec = null; input.placeholder = "Message SARA…";
+            clearTimeout(stableT);
+            if (rec === r0) { recBusy = false; rec = null; }
+            input.placeholder = "Message SARA…";
+            if (handled) return;
             if (state === "listening") setState("idle");
             const text = said.trim();
-            if (gotFinal && text) { silent = 0; armIdle(); send(text, { voice: true }); }
-            else if (handsFree && ++silent < 3) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
+            if (gotFinal && text) { finish(text); return; }
+            music.releaseMic();
+            if (handsFree && ++silent < 3 && !music.playing) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && window.saraAudio.valid("friend", tok)) listen(); }, 350); }
             else if (!handsFree) releaseMainMic();
           };
           try { rec.start(); recBusy = true; setState("listening"); return true; }
-          catch (e) { recBusy = false; return false; }
+          catch (e) { recBusy = false; music.releaseMic(); return false; }
         }
         function stopListening(quiet) { if (rec) { try { quiet ? rec.abort() : rec.stop(); } catch (e) {} } }
         function setHands(on) {
@@ -12766,7 +13245,7 @@ def create_app() -> FastAPI:
         function stopConversation() {
           convo++; clearTimeout(rearmT);                 // a reply still on its way must never speak later
           setHands(false); stopListening(true); stopSpeaking(); typing(false);
-          setState("idle"); releaseMainMic();
+          music.releaseMic(); setState("idle"); releaseMainMic();
         }
         function interruptOrTalk() {
           if (state === "speaking") { stopSpeaking(); listen(); return; }   // interrupt SARA
@@ -12777,17 +13256,21 @@ def create_app() -> FastAPI:
         // ---- sending
         const QUICK = {
           story: ["Ek chhoti si dilchasp kahani sunao", "Tell me a short, fun story"],
-          music: ["Mere liye ek original geet ke bol likho", "Write me some original song lyrics"],
+          music: ["Koi accha sa gana chalao", "Play some good music"],
           joke: ["Koi funny joke sunao", "Tell me a funny joke"],
           shayari: ["Kuch original shayari sunao", "Share some original poetry"],
           travel: ["Weekend trip ke liye koi achhi jagah batao", "Suggest a good place for a weekend trip"],
           game: ["Chalo ek game khelte hain", "Let's play a word game"],
         };
         const REMEMBER = /^(?:sara[, ]+)?(?:yaad rakhna(?: ki)?|yaad rakho(?: ki)?|remember(?: that)?|याद रखना(?: कि)?|یاد رکھنا(?: کہ)?)\\s+(.{3,200})$/i;
+        let lastSent = { text: "", t: 0 };
         async function send(text, opts) {
           opts = opts || {};
           text = String(text || "").trim();
           if (!text) return;
+          const now = Date.now();
+          if (opts.voice && text === lastSent.text && now - lastSent.t < 1200) return;   // one spoken utterance, one reply
+          lastSent = { text, t: now };
           push("user", text);
           const m = REMEMBER.exec(text);
           if (m) {
@@ -12802,34 +13285,71 @@ def create_app() -> FastAPI:
           if (camOp) { await runAction({ type: "camera", op: camOp }, text); return; }
           if (pendingTool === "weather" && !/mausam|weather|मौसम|موسم/i.test(text)) text = text + " ka mausam kaisa hai";
           pendingTool = null;
+          if (!turnT0) turnT0 = performance.now();
           const mine = convo;
           setState("thinking"); typing(true);
-          let j = null;
+          let j = null, spk = null, seg = null, full = "", liveEl = null;
+          const body = JSON.stringify({ message: text, lang, memories: loadMem(), camera: !!(window.saraCam && window.saraCam.isOpen), music: music.context(),
+            history: log.slice(0, -1).slice(-(cfg.max_history_turns || 12) * 2).map(x => ({ role: x.role === "user" ? "user" : "model", text: x.text })) });
           try {
-            const res = await fetch("/friend/chat", {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ message: text, lang, memories: loadMem(), camera: !!(window.saraCam && window.saraCam.isOpen),
-                history: log.slice(0, -1).slice(-(cfg.max_history_turns || 12) * 2).map(x => ({ role: x.role === "user" ? "user" : "model", text: x.text })) }),
-            });
-            j = await res.json().catch(() => null);
-          } catch (e) { j = null; }
+            // Streamed: SARA starts speaking at the first complete sentence while Gemini is still writing.
+            const res = await fetch("/friend/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+            const ct = res.headers.get("content-type") || "";
+            if (!ct.includes("ndjson") || !res.body || !window.TextDecoder) j = await res.json().catch(() => null);
+            else {
+              const rd = res.body.getReader(), dec = new TextDecoder();
+              let rest = "";
+              for (;;) {
+                const { value, done } = await rd.read();
+                if (value) rest += dec.decode(value, { stream: true });
+                let nl;
+                while ((nl = rest.indexOf("\\n")) >= 0) {
+                  const line = rest.slice(0, nl).trim(); rest = rest.slice(nl + 1);
+                  let ev = null; try { ev = line ? JSON.parse(line) : null; } catch (e) { ev = null; }
+                  if (!ev) continue;
+                  if (ev.t === "done") { j = ev; continue; }
+                  if (ev.t !== "delta" || mine !== convo) continue;
+                  full += ev.text || "";
+                  if (!spk && willSpeak() && window.saraAudio.owns("friend")) { spk = voiceSession(false); seg = segmenter((x) => spk.add(x)); }
+                  if (seg) seg.feed(ev.text || "");
+                  else if (mode === "text") {                       // Text mode: the words appear as they arrive
+                    typing(false);
+                    if (!liveEl) { liveEl = bubble({ role: "sara", text: "", t: Date.now() }); msgs.append(liveEl); }
+                    liveEl.querySelector(".fr-bubble").textContent = full; msgs.scrollTop = msgs.scrollHeight;
+                  }
+                }
+                if (done) break;
+              }
+            }
+          } catch (e) { j = j || null; }
+          if (!j && full) j = { ok: true, status: "ok", text: full };       // the line dropped after the words arrived
+          if (liveEl) { liveEl.remove(); liveEl = null; }
           if (mine !== convo) { if (j && j.text && j.status !== "action") push("sara", j.text, { err: !j.ok }); return; }   // closed meanwhile: show, never speak
           typing(false);
-          if (!j) { setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); return; }
+          if (!j) { if (spk) stopSpeaking(); setState("idle"); push("sara", lang === "en" ? "I can't reach the server. Check your internet and try again." : "Server se jud nahi pa rahi. Internet check karke phir try karein.", { err: true }); music.releaseMic(); return; }
           if (j.status === "action" && j.action) { await runAction(j.action, text); return; }
           const actions = (j.suggest || []).map(s => ({ label: s.label, action: s }));
-          push("sara", j.text || "…", { err: !j.ok, actions, voiced: !!j.ok && willSpeak() });
-          await afterReply(j.text, !j.ok);
+          music.setOffer(j.ok ? j.music_offer || "" : "");
+          const replyText = j.ok ? (j.text || full || "…") : (j.text || "…");
+          if (spk && !j.ok) { stopSpeaking(); spk = null; }
+          push("sara", replyText, { err: !j.ok, actions, voiced: !!j.ok && willSpeak(), live: !!(spk && spk.started) });
+          if (spk) seg.end();
+          await afterReply(replyText, !j.ok, spk);
         }
-        async function afterReply(text, isErr) {
+        async function afterReply(text, isErr, session) {
           const mine = convo;
           if (text && !isErr) {
             if (window.saraCam && window.saraCam.isOpen) document.getElementById("cwCaption") && (document.getElementById("cwCaption").textContent = text, document.getElementById("cwCaption").hidden = false);
-            await speak(text);
-          }
+            await (session ? session.end() : speak(text));
+          } else if (session) session.end();
           if (mine !== convo) return;                    // Friend was closed while SARA spoke
           if (state === "speaking" || state === "listening") return;   // the user interrupted: their action owns the state
+          music.releaseMic();                            // the turn is over: music the mic paused plays on
           setState("idle");
+          if (handsFree && music.playing) {              // over music the mic would hear the lyrics: tap to talk
+            hintEl.textContent = lang === "en" ? "Music is playing · tap the mic to talk" : "Gaana chal raha hai · baat karne ke liye mic dabaiye";
+            return;
+          }
           // Listen again only after speech has fully ended, and only in Hands-free mode.
           // 600 ms: the room's echo of SARA's last word has died away before the mic opens.
           if (handsFree) { const tok = window.saraAudio.epoch; clearTimeout(rearmT); rearmT = setTimeout(() => { if (handsFree && state === "idle" && convo === mine && window.saraAudio.valid("friend", tok)) listen(); }, 600); }
@@ -12848,6 +13368,14 @@ def create_app() -> FastAPI:
             $("frYes").onclick = () => done(true); $("frNo").onclick = () => done(false);
           });
           const tap = (id) => { const b = document.getElementById(id); if (b) b.click(); };
+          if (a.type === "music") {
+            const L = scriptLang(text) === "ur" || lang === "ur" ? "ur" : (hi || /\\b(gana|gaana|gane|gaane|band|agla|roko|kam|badhao|wapas|pichla|lagao|bajao|chalao|haan)\\b/i.test(text || "")) && lang !== "en" ? "hi" : "en";
+            const t = await music.command(a, L);
+            typing(false);
+            if (t) await reply(t); else { setState("idle"); music.releaseMic(); }
+            return;
+          }
+          if ((a.type === "open" && (a.app === "radio" || a.app === "quran")) || (a.type === "run" && /radio|रेडियो|ریڈیو/i.test(a.text || text || ""))) music.stop();
           if (a.type === "camera") {
             setState("thinking");
             if (a.op === "open") push("sara", hi ? "Camera khol rahi hoon…" : "Opening the camera…");
@@ -12888,6 +13416,7 @@ def create_app() -> FastAPI:
         // ---- wiring
         async function onOpen() {
           claimAudio();
+          try { fetch("/friend/warm", { method: "POST" }).catch(() => {}); } catch (e) {}   // opens Gemini's connection before the first message
           setMode("voice");                               // Friend always opens voice-first
           paintCaptions();
           capBox.hidden = true; win.classList.remove("fr-hist"); histBtn.setAttribute("aria-expanded", "false");
@@ -12983,20 +13512,20 @@ def create_app() -> FastAPI:
         $("frChatClear").addEventListener("click", () => { log = []; sset(sessionStorage, "saraFriendChat", []); renderAll(); });
         // No background listening: hiding the page stops the conversation.
         document.addEventListener("visibilitychange", () => { if (document.hidden && !win.hidden) stopConversation(); });
-        window.addEventListener("pagehide", () => stopConversation());
+        window.addEventListener("pagehide", () => { music.stop(); stopConversation(); });
         // Leave Friend for good while it's parked behind the camera (e.g. "home screen kholo").
         function dismiss() {
           const wasParked = !!win.dataset.parked;
           delete win.dataset.parked;
           if (!win.hidden) { tw.close(); return; }
-          stopConversation();
+          music.stop(); stopConversation();
           if (wasParked && window.saraAudio.owns("friend")) window.saraAudio.enter("ASSISTANT_MODE");
         }
         return { open: () => tw.open(), close: () => tw.close(), dismiss, send, listenOnce: () => { unlockVoice(); return listen(); }, stop: stopConversation,
                  syncAudio: claimAudio,
                  get isOpen() { return !win.hidden; }, get active() { return isActive(); },
                  get state() { return state; }, get handsFree() { return handsFree; },
-                 get mode() { return mode; }, setMode };
+                 get mode() { return mode; }, setMode, music };
       })();
       window.friendBox = friendBox;
 
@@ -14533,7 +15062,7 @@ def create_app() -> FastAPI:
         return {"ok": True, "message": ev.message, "id": ev.id}
 
     @app.get("/tts")
-    async def tts(text: str, lang: str = "en", gender: str = "female", style: str = ""):
+    async def tts(text: str, lang: str = "en", gender: str = "female", style: str = "", stream: int = 0):
         """Render text to a neural-voice MP3 (Edge TTS).
 
         Returns 503 if neural TTS is unavailable (not installed or no network)
@@ -14552,6 +15081,32 @@ def create_app() -> FastAPI:
         cached = _tts_cache.get(key)
         if cached is not None:
             return Response(content=cached, media_type="audio/mpeg")
+        if stream:
+            # Progressive MP3: the browser starts playing at the first chunk. The first chunk is
+            # awaited here, so a failure still answers 503 (the browser then falls back).
+            from fastapi.responses import StreamingResponse
+
+            from .neural_tts import synthesize_stream
+
+            gen = synthesize_stream(text, lang=lang, gender=gender, style=style)
+            try:
+                head = await gen.__anext__()
+            except Exception:  # noqa: BLE001
+                return Response(status_code=503)
+
+            async def body():
+                parts = [head]
+                yield head
+                try:
+                    async for piece in gen:
+                        parts.append(piece)
+                        yield piece
+                except Exception:  # noqa: BLE001
+                    return
+                if len(_tts_cache) < _TTS_CACHE_MAX:
+                    _tts_cache[key] = b"".join(parts)
+
+            return StreamingResponse(body(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
         try:
             audio = await synthesize(text, lang=lang, gender=gender, style=style)
         except Exception:  # noqa: BLE001

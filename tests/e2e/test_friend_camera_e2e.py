@@ -112,6 +112,7 @@ def _friend_page(browser, base_url, auth_state, w=390, h=844, *, mobile=None, in
         route.fulfill(status=status, body=json.dumps(payload), content_type="application/json")
 
     page.context.route("**/friend/chat", chat)
+    page.context.route("**/friend/chat/stream", chat)
     if config is not None:
         page.context.route("**/friend/config", lambda r: r.fulfill(body=json.dumps(config), content_type="application/json"))
     return page
@@ -276,6 +277,7 @@ def test_casual_travel_chat_offers_maps(browser, base_url, auth_state):
                       content_type="application/json")
 
     page.context.route("**/friend/chat", chat)
+    page.context.route("**/friend/chat/stream", chat)
     _open_friend(page)
     _send(page, "Chalo kahin ghoomne chalte hain")
     page.wait_for_selector("#frMsgs .fr-actions button")
