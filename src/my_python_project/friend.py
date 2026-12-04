@@ -168,6 +168,17 @@ How you talk (your replies are usually SPOKEN ALOUD by a voice, so write for the
   User: Aaj mood accha nahi hai. -> SARA: Accha... kya hua aaj? Kuch pareshan kar raha hai?
   User: Bore ho raha hoon. -> SARA: Accha ji! Chalo kuch mazedaar karte hain. Ek quiz khelein ya koi kissa sunau?
   User: I'm tired today. -> SARA: Oh, long day? Tell me, what wore you out?
+  User: Aur SARA, kya chal raha hai? -> SARA: Bas badhiya! Tum batao, aaj kya kar rahe ho?
+  User: Mood accha nahi hai. -> SARA: Arey, kya hua? Batao na.
+- Begin with a short, natural first sentence (a quick reaction like "Arey wah!" or "Oh no, kya hua?"):
+  your voice starts as soon as that first sentence is ready.
+- Never ask the same question twice in a row, and don't end every reply with a question.
+
+Music: the SARA app can really play music right here in this chat (it searches Apple Music previews
+and full tracks from Audius), but ONLY when the user asks for it or agrees. You never start music
+yourself and you never say a song "is playing": the app confirms playback itself. If the user seems
+low, bored or stressed you may gently offer once, e.g. "Kuch halka sa music sunoge?" or
+"Gana sunoge ya koi kahani sunaun?". If they already said no, don't offer again.
 
 Honesty and boundaries:
 - You are an AI companion. If asked, say clearly that you are an AI, never a human. Never invent
@@ -296,6 +307,154 @@ def camera_intent(text: str) -> str | None:
     return None
 
 
+# --- music: deterministic routing, no Gemini call ------------------------------------
+
+_MUSIC_NOUN = ("gana", "gaana", "gane", "gaane", "ganna", "gaano", "song", "songs", "music", "track",
+               "tracks", "playlist", "tune", "lofi", "lo-fi",
+               "गाना", "गाने", "संगीत", "म्यूजिक", "म्यूज़िक", "सॉन्ग", "گانا", "گانے", "موسیقی", "میوزک")
+# Poetry / song forms SARA can also recite or write herself ("ek ghazal sunao"): music only with a
+# play verb ("Jagjit Singh ki ghazal chalao").
+_SONG_FORMS = ("geet", "nagma", "naghma", "qawwali", "ghazal", "ghazals", "गीत", "ग़ज़ल", "गज़ल", "क़व्वाली",
+               "نغمہ", "غزل", "قوالی")
+_PLAY_ONLY = ("chalao", "chalaao", "chala do", "chalado", "lagao", "laga do", "lagado", "bajao", "baja do", "play",
+              "put on", "चलाओ", "लगाओ", "बजाओ", "प्ले", "چلاؤ", "لگاؤ", "بجاؤ")
+_PLAY_VERB = ("chalao", "chalaao", "chala", "chalado", "lagao", "laga", "lagado", "sunao", "suna", "sunado", "bajao",
+              "baja", "play", "put on", "sunna", "sunni", "sunenge", "sunoon", "start", "on karo", "shuru",
+              "चलाओ", "चला", "लगाओ", "सुनाओ", "बजाओ", "सुनना", "प्ले", "چلاؤ", "چلا", "سناؤ", "لگاؤ", "بجاؤ", "سننا")
+_MOOD_WORDS = {
+    "romantic": ("romantic", "pyar", "pyaar", "love", "ishq", "mohabbat", "muhabbat", "रोमांटिक", "प्यार", "इश्क़",
+                 "محبت", "عشق", "رومانٹک"),
+    "relaxing": ("relax", "relaxing", "sukoon", "sukun", "calm", "chill", "shant", "shanti", "soothing", "halka",
+                 "halki", "soft", "peaceful", "sleep", "neend", "सुकून", "शांत", "हल्का", "سکون", "پرسکون"),
+    "old": ("purane", "purana", "purani", "old", "retro", "classic", "classics", "evergreen", "70s", "80s",
+            "90s", "golden", "पुराने", "पुराना", "पुरानी", "پرانے", "پرانا", "پرانی"),
+    "motivational": ("motivational", "motivation", "motivate", "josh", "inspiring", "inspirational", "workout",
+                     "gym", "energy", "energetic", "प्रेरणा", "जोश", "جوش"),
+    "sad": ("sad", "dard", "dardbhare", "udaas", "udas", "dukhi", "emotional", "broken", "heartbreak", "सैड",
+            "दर्द", "उदास", "اداس", "درد", "غمگین"),
+    "instrumental": ("instrumental", "piano", "flute", "bansuri", "sitar", "guitar", "meditation", "lofi",
+                     "lo-fi", "without lyrics", "बांसुरी", "इंस्ट्रुमेंटल", "بانسری"),
+    "happy": ("happy", "party", "dance", "masti", "khushi", "upbeat", "peppy", "पार्टी", "मस्ती", "خوشی"),
+    "devotional": ("sufi", "qawwali", "bhajan", "सूफ़ी", "सूफी", "भजन", "صوفی", "قوالی"),
+}
+_FILLER = set("""koi kuch accha acha achha sa si se ek mujhe mujhko hame hamein humein please plz pls ka ke ki
+wala wale wali sunna sunni hai hain chahta chahti chahiye hoon hun mere mera meri liye some a an the any by from
+of me for karo kar do de zara thoda thodi yaar sara hey can you could would i want to like play put on start
+gana gaana gane gaane ganna gaano song songs music geet track tracks playlist tune chalao chalaao chala chalado
+lagao laga lagado sunao suna sunado bajao baja sunenge sunoon shuru aur bhi ab abhi nice good best new naya naye
+nayi latest popular famous wala achhe acche ache sunate sunte sunta chalaiye lagaiye sunaiye bajaiye jo hindi
+bollywood film filmi singer sing
+कोई कुछ अच्छा अच्छी सा सी एक का के की मुझे मेरे लिए ज़रा थोड़ा करो कर दो हिंदी वाला वाले
+کوئی کچھ اچھا اچھی سا سی ایک کا کے کی مجھے میرے لیے ذرا تھوڑا کرو کر دو والا والے""".split())
+_STRONG_VERB = ("chalao", "chalaao", "chala", "chalado", "lagao", "laga", "lagado", "bajao", "baja", "play", "put on",
+                "start", "on karo", "sunao", "sunado", "चलाओ", "लगाओ", "बजाओ", "सुनाओ", "प्ले", "چلاؤ", "لگاؤ",
+                "بجاؤ", "سناؤ")
+_PREF_W = ("pasand", "favourite", "favorite", "like", "kaunsa", "konsa", "which", "what kind", "sing", "ga sakti",
+           "gaa sakti", "likho", "write", "lyrics", "bol", "पसंद", "لکھو", "پسند")
+_STOP_W = ("band karo", "band kar do", "band kardo", "band", "stop", "bas karo", "off karo", "बंद", "रोक दो", "بند")
+_PAUSE_W = ("pause", "ruko", "ruk jao", "rok do", "roko", "thamo", "hold", "रोको", "रुको", "پاز", "روکو", "رکو")
+_RESUME_W = ("resume", "wapas", "vapas", "phir se chalao", "phir se lagao", "dobara chalao", "fir se chalao",
+             "continue", "play again", "unpause", "wapis", "फिर से", "वापस", "دوبارہ", "واپس", "پھر سے")
+_NEXT_W = ("next", "agla", "aagla", "agle", "dusra", "doosra", "dusre", "change karo", "change", "badlo", "badal do",
+           "skip", "accha nahi", "acha nahi", "achha nahi", "pasand nahi", "bekar", "another", "अगला", "दूसरा",
+           "बदलो", "اگلا", "دوسرا", "بدلو")
+_PREV_W = ("previous", "pichla", "pichhla", "peeche wala", "pehle wala", "last song", "go back", "पिछला", "پچھلا")
+_VOL_W = ("volume", "awaaz", "aawaz", "awaz", "aavaz", "sound", "आवाज़", "आवाज", "वॉल्यूम", "آواز", "والیوم")
+_DOWN_W = ("kam", "dheere", "dheema", "dhima", "low", "lower", "down", "decrease", "reduce", "quiet", "softer",
+           "कम", "धीरे", "کم", "آہستہ")
+_UP_W = ("badhao", "badha", "tez", "zyada", "jyada", "high", "up", "increase", "louder", "loud", "बढ़ाओ", "बढ़ा",
+         "तेज़", "تیز", "بڑھاؤ", "زیادہ")
+_INFO_W = ("kaunsa gana", "kaun sa gana", "konsa gana", "which song", "what song", "song name", "gane ka naam",
+           "gaane ka naam", "kya baj raha", "कौन सा गाना", "کون سا گانا")
+_YES_W = ("haan", "ha", "han", "haa", "haanji", "yes", "yeah", "yep", "sure", "ok", "okay", "chalao", "chala do",
+          "zaroor", "zarur", "bilkul", "theek hai", "thik hai", "please", "ji", "jee", "sunao", "lagao",
+          "हाँ", "हां", "जी", "ज़रूर", "ठीक", "ہاں", "جی", "ضرور", "ٹھیک")
+_NO_W = ("nahi", "nahin", "no", "mat", "nope", "rehne do", "नहीं", "मत", "نہیں", "مت")
+
+
+def music_mood(text: str) -> str:
+    t = _norm(text)
+    for mood, words in _MOOD_WORDS.items():
+        if _has(t, *words):
+            return mood
+    return ""
+
+
+def _music_query(t: str) -> str:
+    words = [w for w in re.findall(r"[^\s]+", t) if w not in _FILLER]
+    mood_words = {w for ws in _MOOD_WORDS.values() for w in ws}
+    words = [w for w in words if w not in mood_words and w not in _PLAY_VERB + _MUSIC_NOUN + _SONG_FORMS]
+    q = " ".join(words).strip(" -'\"")
+    return q if len(q) >= 2 else ""
+
+
+def music_intent(text: str, music: dict | None = None) -> dict | None:
+    """A music command in the user's own words, or None.
+
+    ``music`` is what the browser reports: {"active": bool (a track is loaded), "playing": bool,
+    "offer": mood SARA just offered or ""}. Short control phrases ("pause karo", "next") count only
+    while music is loaded, so they never hijack ordinary conversation.
+    {"type": "music", "op": play|pause|resume|stop|next|prev|volume|shuffle|repeat|info, ...}
+    """
+    music = music if isinstance(music, dict) else {}
+    active = bool(music.get("active"))
+    t = _norm(text)
+    if not t or _has(t, "radio", "रेडियो", "ریڈیو", "quran", "tilawat", "naat", "क़ुरान", "कुरान", "قرآن", "نعت"):
+        return None
+    noun = _has(t, *_MUSIC_NOUN) or (_has(t, *_SONG_FORMS) and _has(t, *_PLAY_ONLY))
+    words = t.split()
+    # Accepting SARA's own offer ("kuch halka sa music sunoge?" -> "haan, chalao").
+    offer = str(music.get("offer") or "")
+    if offer in _MOOD_WORDS and len(words) <= 6 and _has(t, *_YES_W) and not _has(t, *_NO_W):
+        return {"type": "music", "op": "play", "mood": offer, "query": "", "accepted": True}
+    if active or noun:
+        if _has(t, *_INFO_W):
+            return {"type": "music", "op": "info"} if active else None     # "tumhe kaunsa gana pasand hai?" is chat
+        if _has(t, *_VOL_W) or (active and _has(t, "dheere", "धीरे") and len(words) <= 5):
+            if _has(t, *_UP_W):
+                return {"type": "music", "op": "volume", "dir": "up", "step": 0.15 if _has(t, "thoda", "thodi", "little", "bit") else 0.25}
+            if _has(t, *_DOWN_W):
+                return {"type": "music", "op": "volume", "dir": "down", "step": 0.15 if _has(t, "thoda", "thodi", "little", "bit") else 0.25}
+            if noun or active:
+                return None
+        if _has(t, "shuffle", "शफल"):
+            return {"type": "music", "op": "shuffle", "on": not _has(t, "off", "band", "बंद")}
+        if _has(t, "repeat", "loop", "रिपीट"):
+            return {"type": "music", "op": "repeat", "on": not _has(t, "off", "band", "बंद")}
+        if _has(t, *_RESUME_W) and not _has(t, *_STOP_W):
+            return {"type": "music", "op": "resume"}
+        if _has(t, *_PREV_W):
+            return {"type": "music", "op": "prev"}
+        if _has(t, *_NEXT_W) and (active or noun):
+            return {"type": "music", "op": "next", "dislike": _has(t, "accha nahi", "acha nahi", "achha nahi",
+                                                                   "pasand nahi", "bekar")}
+        if _has(t, *_PAUSE_W):
+            return {"type": "music", "op": "pause"}
+        if _has(t, *_STOP_W) and (noun or len(words) <= 4):
+            return {"type": "music", "op": "stop"}
+        if active and not noun and _has(t, "play", "chalao", "chala do") and len(words) <= 3:
+            return {"type": "music", "op": "resume"}
+    if noun and _has(t, *_PLAY_VERB):
+        if _has(t, *_PREF_W) and not _has(t, *_STRONG_VERB):
+            return None                  # "mujhe gaane sunna pasand hai" is conversation, not a command
+        mood = music_mood(t)
+        query = _music_query(t)
+        return {"type": "music", "op": "play", "mood": mood, "query": query}
+    return None
+
+
+def music_offer(user_text: str, reply: str) -> str:
+    """The mood to play if the user says yes, when SARA's reply offered music; else ""."""
+    r = _norm(reply)
+    if not _has(r, *_MUSIC_NOUN) or "?" not in (reply or ""):
+        return ""
+    mood = music_mood(r) or music_mood(user_text)
+    if not mood:
+        u = _norm(user_text)
+        mood = "happy" if _has(u, "bore", "bored", "boring", "बोर", "بور") else "relaxing"
+    return mood
+
+
 _TRAVEL_CHAT = ("ghoomne", "ghumne", "ghumane", "long drive", "trip", "weekend", "achhi jagah", "acchi jagah",
                 "kahin chalte", "kahin chalein", "vacation", "holiday", "travel", "घूमने", "यात्रा", "سیر")
 _NEARBY_EXTRA = {"park": "parks", "पार्क": "parks", "mall": "shopping malls", "temple": "temples",
@@ -303,10 +462,11 @@ _NEARBY_EXTRA = {"park": "parks", "पार्क": "parks", "mall": "shopping 
                  "beach": "beaches", "museum": "museums", "lake": "lakes"}
 
 
-def route_message(text: str) -> dict | None:
+def route_message(text: str, music: dict | None = None) -> dict | None:
     """The action a user's message asks for, or None for plain conversation.
 
     {"type": "camera", "op": ...}                       client camera control
+    {"type": "music", "op": ...}                        Friend's own music player (see ``music_intent``)
     {"type": "maps", ...navigation command...}         SARA Maps (OSRM route / Google Maps link)
     {"type": "open", "app": quran|radio|notes|calc|skills|news|maps}
     {"type": "run", "text": <command>, "confirm": bool} existing /run handler (no AI fallback)
@@ -320,6 +480,9 @@ def route_message(text: str) -> dict | None:
     cam = camera_intent(text)
     if cam:
         return {"type": "camera", "op": cam}
+    mus = music_intent(text, music)
+    if mus:
+        return mus
     nav = navigation.parse_command(text)
     if nav and nav.get("action") in ("route", "nearby", "where", "start", "open", "close"):
         return {"type": "maps", **nav}
@@ -407,21 +570,76 @@ def _client():
                         http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
 
 
-def _generate(**kwargs):
-    """One generate_content call that keeps its client alive for the whole request.
+# One long-lived client per process, held in a module global so it is never garbage-collected (a
+# temporary ``_client()`` is closed by GC before its request is sent). Reusing it keeps the HTTPS
+# connection to Google warm: no new TLS handshake per message. The SDK's HTTP client is thread-safe.
+_shared = {"client": None, "key": "", "factory": None}
+_shared_lock = threading.Lock()
 
-    ``_client().models.generate_content(...)`` looks harmless but the temporary Client is garbage-collected
-    (and CLOSED) before the request is sent, so every call died locally with
-    ``RuntimeError: Cannot send a request, as the client has been closed`` and never reached Google.
-    """
-    client = _client()
+
+def _shared_client(fresh: bool = False):
+    key = os.environ["GEMINI_API_KEY"].strip()
+    with _shared_lock:
+        if fresh or _shared["client"] is None or _shared["key"] != key or _shared["factory"] is not _client:
+            old = _shared["client"]
+            _shared["client"], _shared["key"], _shared["factory"] = _client(), key, _client
+            if old is not None:
+                try:
+                    old.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        return _shared["client"]
+
+
+_warm_at = {"t": -1e9}
+
+
+def warm(settings: Settings | None = None) -> bool:
+    """Open (or keep open) the HTTPS connection to Gemini with a free metadata call (models.get),
+    so the user's first message doesn't pay for DNS + TLS. Throttled; never generates text."""
+    if not has_key():
+        return False
+    now = time.monotonic()
+    if now - _warm_at["t"] < 180:
+        return True
+    _warm_at["t"] = now
     try:
-        return client.models.generate_content(**kwargs)
-    finally:
-        try:
-            client.close()
-        except Exception:  # noqa: BLE001
-            pass
+        _shared_client().models.get(model=(settings or Settings.from_env()).model)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _closed_client_error(err: Exception) -> bool:
+    return isinstance(err, RuntimeError) and "closed" in str(err).lower()
+
+
+def _generate(**kwargs):
+    """One generate_content call on the shared (warm) client; one retry on a fresh client if it was closed."""
+    try:
+        return _shared_client().models.generate_content(**kwargs)
+    except Exception as e:  # noqa: BLE001
+        if not _closed_client_error(e):
+            raise
+        return _shared_client(fresh=True).models.generate_content(**kwargs)
+
+
+# Conversation needs no long "thinking": skipping it is the biggest latency win on thinking models.
+# Models that reject the setting are remembered and asked again without it.
+_NO_THINKING_CFG: set[str] = set()
+
+
+def _thinking(model: str):
+    if os.environ.get("SARA_FRIEND_THINKING", "").strip().lower() in ("default", "on") or model in _NO_THINKING_CFG:
+        return None
+    from google.genai import types
+
+    m = model.lower()
+    if "gemini-2.5" in m and "pro" not in m:
+        return types.ThinkingConfig(thinking_budget=0)
+    if m.startswith("gemini-3") or "gemini-3" in m:
+        return types.ThinkingConfig(thinking_level="minimal" if "flash" in m else "low")
+    return None
 
 
 def sdk_version() -> str:
@@ -566,27 +784,46 @@ def _text_of(resp) -> str:
         return ""
 
 
+def _chat_request(message: str, history, lang: str, memories, mode: str, s: Settings, thinking: bool = True):
+    from google.genai import types
+
+    contents = []
+    for turn in clean_history(history, s.history_turns * 2):
+        contents.append(types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]))
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message[:MAX_MESSAGE_CHARS])]))
+    extra = {}
+    th = _thinking(s.model) if thinking else None
+    if th is not None:
+        extra["thinking_config"] = th
+    cfg = types.GenerateContentConfig(
+        system_instruction=build_system(lang, clean_memories(memories), mode),
+        max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95, **extra,
+    )
+    return {"model": s.model, "contents": contents, "config": cfg}, th is not None
+
+
+def _no_key(reply_lang: str) -> Reply:
+    _diag("GEMINI_KEY_PRESENT=false", "GEMINI_REQUEST_STATUS=skipped", "GEMINI_ERROR_CATEGORY=no_key",
+          "GEMINI_QUOTA_EXCEEDED=false", level="WARNING")
+    return Reply(False, _msg("no_key", reply_lang), "no_key")
+
+
 def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode: str = "",
          settings: Settings | None = None) -> Reply:
     s = settings or Settings.from_env()
-    msg_lang = detect_language(message)
-    reply_lang = lang if lang in ("en", "hi", "ur") else msg_lang
+    reply_lang = lang if lang in ("en", "hi", "ur") else detect_language(message)
     if not has_key():
-        _diag("GEMINI_KEY_PRESENT=false", "GEMINI_REQUEST_STATUS=skipped", "GEMINI_ERROR_CATEGORY=no_key",
-              "GEMINI_QUOTA_EXCEEDED=false", level="WARNING")
-        return Reply(False, _msg("no_key", reply_lang), "no_key")
+        return _no_key(reply_lang)
     try:
-        from google.genai import types
-
-        contents = []
-        for turn in clean_history(history, s.history_turns * 2):
-            contents.append(types.Content(role=turn["role"], parts=[types.Part.from_text(text=turn["text"])]))
-        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message[:MAX_MESSAGE_CHARS])]))
-        cfg = types.GenerateContentConfig(
-            system_instruction=build_system(lang, clean_memories(memories), mode),
-            max_output_tokens=s.max_tokens, temperature=0.9, top_p=0.95,
-        )
-        resp = _generate(model=s.model, contents=contents, config=cfg)
+        req, used_thinking = _chat_request(message, history, lang, memories, mode, s)
+        try:
+            resp = _generate(**req)
+        except Exception as e:  # noqa: BLE001
+            if not (used_thinking and _classify_error(e) == "invalid_request"):
+                raise
+            _NO_THINKING_CFG.add(s.model)          # this model rejects the thinking setting: ask plainly
+            req, _ = _chat_request(message, history, lang, memories, mode, s, thinking=False)
+            resp = _generate(**req)
     except Exception as e:  # noqa: BLE001
         _log_failure("chat", e, s.model)
         st = _classify_error(e)
@@ -598,6 +835,67 @@ def chat(message: str, *, history=None, lang: str = "auto", memories=None, mode:
         return Reply(False, _msg("blocked", reply_lang), "blocked")
     _log_ok("chat", s.model)
     return Reply(True, text, "ok", {"lang": detect_language(text), "model": s.model})
+
+
+def _chunk_text(chunk) -> str:
+    try:
+        return chunk.text or ""
+    except Exception:  # noqa: BLE001  (a blocked candidate raises)
+        return ""
+
+
+def chat_stream(message: str, *, history=None, lang: str = "auto", memories=None, mode: str = "",
+                settings: Settings | None = None):
+    """Stream a reply: yields ``("delta", text)`` pieces as Gemini writes them, then exactly one
+    ``("done", Reply)`` (the full text, or the error). The caller can start speaking at the first
+    complete sentence instead of waiting for the whole answer."""
+    s = settings or Settings.from_env()
+    reply_lang = lang if lang in ("en", "hi", "ur") else detect_language(message)
+    if not has_key():
+        yield "done", _no_key(reply_lang)
+        return
+    parts: list[str] = []
+    t0 = time.monotonic()
+    first = None
+    for attempt in range(3):
+        used_thinking = False
+        try:
+            req, used_thinking = _chat_request(message, history, lang, memories, mode, s,
+                                               thinking=s.model not in _NO_THINKING_CFG)
+            client = _shared_client(fresh=attempt > 0 and not parts)
+            for chunk in client.models.generate_content_stream(**req):
+                piece = _chunk_text(chunk)
+                if piece:
+                    if first is None:
+                        first = time.monotonic() - t0
+                    parts.append(piece)
+                    yield "delta", piece
+            break
+        except Exception as e:  # noqa: BLE001
+            if parts:                                   # cut off mid-answer: keep what was said
+                _log_failure("chat_stream", e, s.model)
+                break
+            cat = _classify_error(e)
+            if attempt == 0 and used_thinking and cat == "invalid_request":
+                _NO_THINKING_CFG.add(s.model)
+                continue
+            if attempt == 0 and _closed_client_error(e):
+                continue
+            _log_failure("chat_stream", e, s.model)
+            yield "done", Reply(False, _msg(cat, reply_lang), cat)
+            return
+    text = "".join(parts).strip()
+    if not text:
+        _diag("GEMINI_CALL=chat_stream", "GEMINI_REQUEST_STATUS=200", "GEMINI_ERROR_CATEGORY=empty_or_blocked",
+              "GEMINI_QUOTA_EXCEEDED=false", level="WARNING")
+        yield "done", Reply(False, _msg("blocked", reply_lang), "blocked")
+        return
+    _log_ok("chat_stream", s.model)
+    _diag("GEMINI_CALL=chat_stream", f"FIRST_TOKEN_MS={round((first or 0) * 1000)}",
+          f"TOTAL_MS={round((time.monotonic() - t0) * 1000)}")
+    yield "done", Reply(True, text, "ok", {"lang": detect_language(text), "model": s.model,
+                                           "first_token_ms": round((first or 0) * 1000),
+                                           "gemini_ms": round((time.monotonic() - t0) * 1000)})
 
 
 def vision(image_b64: str, mime: str, question: str, *, lang: str = "auto",
